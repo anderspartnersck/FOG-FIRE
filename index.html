@@ -33,7 +33,8 @@ document.write('<script src="lib/'+(/[?&]classic\b/.test(location.search)?'fight
 'use strict';
 /* ============================ CORE ============================ */
 const C=document.getElementById('c'),X=C.getContext('2d');
-const W=960,H=540,F=FAFFight,GROUND=F.GROUND;
+const W=960,H=540,F=FAFFight,GROUND=F.GROUND,MODERN=new URLSearchParams(location.search).get('ctl')==='modern';   // Joe 1130: button-first controls (test switch)
+if(F.setLenient)F.setLenient(!new URLSearchParams(location.search).has("strict"));   // Joe 1130: lenient motions (diagonal optional); ?strict = the old reading
 const CLASSIC=!F.isGiant;   // the frozen pre-1117 engine: shim the scale helpers the renderer asks for
 if(CLASSIC){F.isGiant=()=>false;F.heightOf=f=>f.c.hurt[1]*(f.bigT>0?2:1);F.benchNext=()=>-1;}
 function fit(){const s=Math.min(innerWidth/W,innerHeight/H);C.style.width=((W*s)|0)+'px';C.style.height=((H*s)|0)+'px';}
@@ -82,20 +83,61 @@ const LOOK={sandtrap:{sid:'sandtrap_bk'},backdraft:{sid:'backdraft_bk'},holyroll
   deadletter:own('deadletter','solitaire_bk',{col:'#5fd8ff',a:0.55,lift:0.18}),widow:own('widow','angie_bk',{col:'#d8f0c0',a:0.8,lift:0.12}),
   undertow:own('undertow','namor_bk',{col:'#14c4b0',a:0.75}),anvil:own('anvil','foxeylady_bk',{col:'#c08a22',a:0.75})};
 const tmp=document.createElement('canvas'),tg=tmp.getContext('2d');const TINTC=new Map();
+// COLOR SKINS (Joe 1130: "alt looks for each mech ... color skins ... for backdraft just reverse its color scheme. same with
+// most ... a new paint job, not a new render"). Skin 1 = REVERSED: the suit's two paint families (main + accent, found
+// from its own atlas) swap places; every pixel keeps its shading. Done here on the shipped sprites: no new files, no render.
+// Mirror match: side 2 wears skin 1. Test: ?skin=backdraft:1,namor:0 · ?skin=all:1 · ?skin=off. Render-only.
+const SKINQ={};(QS.get('skin')||'').split(',').forEach(t=>{const a=t.split(':');if(a[0])SKINQ[a[0]]=a[1]==null?1:+a[1]||0;});
+const SKIN_NONE={foxeylady:1};   // no paint to reverse (white/grey unpainted kit); her skins = the order-150 liveries once merged
+// Joe 1130: "only have it matter when 2 players pick the same suit ... hold both triggers while selecting you can pick the
+// alt ... switch the opponent IF they pick the same one to go to the opposite". So: no mirror = everyone in the shipped
+// paint. In a mirror the FIRST to lock the suit decides: triggers held = they wear the ALT and the second gets the shipped
+// paint; not held = the reverse. The second picker never chooses; they always get the opposite (so the two can't match).
+// Keyboard: hold SHIFT while you confirm (2P: left SHIFT = P1, right SHIFT = P2).
+function skinOf(f,E){if(SKINQ.off!=null||SKIN_NONE[f.id])return 0;if(SKINQ[f.id]!=null)return SKINQ[f.id];if(SKINQ.all!=null)return SKINQ.all;
+  if(!(E&&E.f&&E.f[0].id===E.f[1].id))return 0;
+  return cfg&&cfg.skin?cfg.skin[f.side]:(f.side===1?1:0);}
+// the mirror call from the select screen: [side0, side1]; a side that hasn't picked yet counts as the second picker
+function mirrorSkins(id0,id1){if(!id0||id0!==id1)return [0,0];const first=sel.first!=null?sel.first:0,o=[0,0];o[first]=sel.alt[first]?1:0;o[1-first]=1-o[first];return o;}
+function altHeld(who,pad){if(pad!=null){const p=padRead(pad);if(p.present&&p.A&&p.SU)return true;}
+  return mode==='versus2p'?!!keys[who?'ShiftRight':'ShiftLeft']:!!(keys.ShiftLeft||keys.ShiftRight);}
+function hsv3(r,g,b){const mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn||1e-6;let h=mx===r?((g-b)/d)%6:mx===g?(b-r)/d+2:(r-g)/d+4;h*=60;if(h<0)h+=360;return [h,mx?(mx-mn)/mx:0,mx];}
+const SKREC={};
+function skinRecipe(sid){if(SKREC[sid]!==undefined)return SKREC[sid];const im=sheet(sid,'color',0);if(!im._ok)return null;
+  let D;try{const c=document.createElement('canvas');c.width=im.naturalWidth;c.height=im.naturalHeight;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(im,0,0);D=g.getImageData(0,0,c.width,c.height).data;}catch(e){return SKREC[sid]=0;}
+  const px=[];for(let i=0;i<D.length;i+=4*7)if(D[i+3]>230)px.push(hsv3(D[i]/255,D[i+1]/255,D[i+2]/255));
+  const n=px.length||1,bins=new Array(24).fill(0);let light=0;for(const [h,s,v] of px){if(s<.2&&v>=.55)light++;if(s>=.28&&v>.18)bins[Math.floor(h/15)%24]++;}
+  const fam=[{k:'light',c:light/n}],used=new Set();
+  for(const i of bins.map((c,i)=>i).sort((a,b)=>bins[b]-bins[a])){if(used.has(i)||bins[i]/n<.02)continue;let c=0;for(let k=-2;k<=2;k++){const j=(i+k+24)%24;used.add(j);c+=bins[j];}fam.push({k:'hue',c:c/n,h:i*15+7.5});}
+  fam.sort((a,b)=>b.c-a.c);let F2=fam.slice(0,2);if(F2.length<2||F2[1].c<.03)F2=[{k:'light'},{k:'dark'}];
+  const inF=(f,h,s,v)=>f.k==='light'?s<.2&&v>=.55:f.k==='dark'?s<.2&&v<.3:s>=.22&&v>.12&&Math.abs(((h-f.h+540)%360)-180)<40;
+  for(const f of F2){const m=px.filter(([h,s,v])=>inF(f,h,s,v));if(!m.length){f.r=[0,0,.8];continue;}const vs=m.map(q=>q[2]).sort((a,b)=>a-b),cut=vs[Math.floor(vs.length*.6)],hi=m.filter(q=>q[2]>=cut);
+    let x=0,y=0;for(const q of hi){x+=Math.cos(q[0]*Math.PI/180);y+=Math.sin(q[0]*Math.PI/180);}const ss=hi.map(q=>q[1]).sort((a,b)=>a-b);
+    f.r=[(Math.atan2(y,x)*180/Math.PI+360)%360,ss[Math.floor(ss.length*.9)]||0,vs[Math.floor(vs.length*(f.k==='hue'?.7:.9))]];}   // a colour lands rich, not pastel
+  return SKREC[sid]={a:F2[0],b:F2[1],inF};}
+const SKC=new Map();
+function skinned(im,sid,n,key){if(!n||!im._ok)return im;const R=skinRecipe(sid);if(!R)return im;const kk=key+'|'+n;let c=SKC.get(kk);if(c)return c;
+  c=document.createElement('canvas');c.width=im.naturalWidth;c.height=im.naturalHeight;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(im,0,0);
+  let I;try{I=g.getImageData(0,0,c.width,c.height);}catch(e){SKC.set(kk,im);return im;}const D=I.data,{a,b,inF}=R;
+  for(let i=0;i<D.length;i+=4){if(D[i+3]<13)continue;const q=hsv3(D[i]/255,D[i+1]/255,D[i+2]/255);let src,dst;
+    if(inF(a,q[0],q[1],q[2])){src=a.r;dst=b.r;}else if(inF(b,q[0],q[1],q[2])){src=b.r;dst=a.r;}else continue;
+    const v=Math.min(1,Math.min(1.15,q[2]/Math.max(src[2],1e-3))*dst[2]),s=dst[1],h=dst[0]/60,ii=Math.floor(h)%6,fr=h-Math.floor(h),P=v*(1-s),Q=v*(1-s*fr),T=v*(1-s*(1-fr));
+    const rgb=[[v,T,P],[Q,v,P],[P,v,T],[P,Q,v],[T,P,v],[v,P,Q]][ii];D[i]=rgb[0]*255;D[i+1]=rgb[1]*255;D[i+2]=rgb[2]*255;}
+  g.putImageData(I,0,0);c._ok=true;c.naturalWidth=c.width;SKC.set(kk,c);return c;}
 function sk(id){const L=LOOK[id]||LOOK.sandtrap,A=FAF_ATLAS[L.sid],c=F.CHARS[id];return A&&c?c.hurt[1]*1.12/A.vh:1;}
 function drawCell(id,name,x,y,face,k,o){
   o=o||{};const L=LOOK[id]||LOOK.sandtrap,sid=L.sid,A=FAF_ATLAS[sid];if(!A)return false;k*=sk(id);
   const fr=A.frames[name]||A.frames[name.replace(/_d[12]_/,'_')]||A.frames[name.replace(/_\d+$/,'_0')]||A.frames.idle_0;
-  const pg=fr[2]||0;let im=sheet(sid,'color',pg);if(!im._ok)return false;
+  const pg=fr[2]||0;let im=sheet(sid,'color',pg);if(!im._ok)return false;if(o.skin)im=skinned(im,sid,o.skin,sid+'|c'+pg);
   let cw=A.cell[0],ch=A.cell[1],ax=A.anchor[0],ay=A.anchor[1],sx=fr[0]*cw,sy=fr[1]*ch,k1=k;
   const g2=o.hi?sheet2(sid,pg):null;
-  if(g2&&g2._ok){im=g2;cw=A.r2.cell[0];ch=A.r2.cell[1];ax=A.r2.anchor[0];ay=A.r2.anchor[1];sx=fr[0]*cw;sy=fr[1]*ch;k=k/2;}
+  if(g2&&g2._ok){im=o.skin?skinned(g2,sid,o.skin,sid+'|h'+pg):g2;cw=A.r2.cell[0];ch=A.r2.cell[1];ax=A.r2.anchor[0];ay=A.r2.anchor[1];sx=fr[0]*cw;sy=fr[1]*ch;k=k/2;}
   X.save();X.translate(x,y);X.scale(face,1);if(o.rot)X.rotate(o.rot);X.scale(k,k*(o.sy||1));if(o.alpha!=null)X.globalAlpha=o.alpha;
   X.imageSmoothingEnabled=true;
   const tint=L.tint,flash=o.flash||0;
   // PERF 1117 (HIGH TABLE docs/PERF-3D-RULES.md 5+6): a tinted look re-composed every cell every frame (resize tmp + 3-4
   // composite passes). A tinted, unflashed cell is now baked once per (look, sheet, frame) and blitted. Render-only.
-  const tk=(tint&&!flash)?id+'|'+(im===g2?'h':'c')+pg+'|'+sx+','+sy+','+cw+','+ch:null,tc=tk&&TINTC.get(tk);
+  const tk=(tint&&!flash)?id+'|'+(o.hi&&g2&&g2._ok?'h':'c')+pg+(o.skin?'s'+o.skin:'')+'|'+sx+','+sy+','+cw+','+ch:null,tc=tk&&TINTC.get(tk);
   if(tc)X.drawImage(tc,-ax,-ay);
   else if(tint||flash){if(tmp.width!==cw||tmp.height!==ch){tmp.width=cw;tmp.height=ch;}else{tg.globalCompositeOperation='source-over';tg.globalAlpha=1;tg.clearRect(0,0,cw,ch);}tg.drawImage(im,sx,sy,cw,ch,0,0,cw,ch);
     if(tint){tg.globalCompositeOperation='color';tg.globalAlpha=tint.a;tg.fillStyle=tint.col;tg.fillRect(0,0,cw,ch);
@@ -135,15 +177,16 @@ addEventListener('blur',()=>{for(const k in keys)keys[k]=false;});
 // P2 = ARROWS + Numpad 1 2 3 + Numpad 0 (alt , . / and ') · Numpad 4 throw · Numpad 6 super
 // SOLO (P2 is the CPU): P1 may also use ARROWS + Z X C (L M H) + V (special) · B throw · N super
 // TEAMS (1117): TAG = P1 Y · P2 Numpad 7 · solo M · pad RB      ASSIST = P1 H · P2 Numpad 8 · solo G · pad LT
-const KB=[{l:['KeyA'],r:['KeyD'],u:['KeyW'],d:['KeyS'],L:['KeyJ'],M:['KeyK'],H:['KeyL'],S:['KeyI'],T:['KeyU'],SU:['KeyO'],G:['KeyY'],A:['KeyH']},
-  {l:['ArrowLeft'],r:['ArrowRight'],u:['ArrowUp'],d:['ArrowDown'],L:['Numpad1','Comma'],M:['Numpad2','Period'],H:['Numpad3','Slash'],S:['Numpad0','Quote'],T:['Numpad4'],SU:['Numpad6'],G:['Numpad7'],A:['Numpad8']}];
-const SOLO={l:['ArrowLeft'],r:['ArrowRight'],u:['ArrowUp'],d:['ArrowDown'],L:['KeyZ'],M:['KeyX'],H:['KeyC'],S:['KeyV'],T:['KeyB'],SU:['KeyN'],G:['KeyM'],A:['KeyG']};
+// MODERN: hold SPACE (P1) / Numpad5 (P2) / SHIFT (solo) = ENHANCER; pad RB = ENHANCER and TAG moves to R3 (right-stick click)
+const KB=[{E:['Space'],l:['KeyA'],r:['KeyD'],u:['KeyW'],d:['KeyS'],L:['KeyJ'],M:['KeyK'],H:['KeyL'],S:['KeyI'],T:['KeyU'],SU:['KeyO'],G:['KeyY'],A:['KeyH']},
+  {E:['Numpad5'],l:['ArrowLeft'],r:['ArrowRight'],u:['ArrowUp'],d:['ArrowDown'],L:['Numpad1','Comma'],M:['Numpad2','Period'],H:['Numpad3','Slash'],S:['Numpad0','Quote'],T:['Numpad4'],SU:['Numpad6'],G:['Numpad7'],A:['Numpad8']}];
+const SOLO={E:['ShiftLeft','ShiftRight'],l:['ArrowLeft'],r:['ArrowRight'],u:['ArrowUp'],d:['ArrowDown'],L:['KeyZ'],M:['KeyX'],H:['KeyC'],S:['KeyV'],T:['KeyB'],SU:['KeyN'],G:['KeyM'],A:['KeyG']};
 function readMap(m,o){for(const k in m)if(m[k].some(c=>keys[c]))o[k]=true;return o;}
 const PADS=[{},{}];
 function padRead(i){let gp=null;try{const ps=navigator.getGamepads?navigator.getGamepads():[];let n=0;for(const p of ps){if(p){if(n===i){gp=p;break;}n++;}}}catch(e){}
   const o={};if(!gp)return o;const G=Ghost.read(gp),b=k=>Ghost.btn(gp,k);
   if(G.ax<-0.5)o.l=true;if(G.ax>0.5)o.r=true;if(G.ay<-0.5)o.u=true;if(G.ay>0.5)o.d=true;
-  if(b(2))o.L=true;if(b(3))o.M=true;if(b(1))o.H=true;if(b(0))o.S=true;if(b(4))o.T=true;if(b(7))o.SU=true;if(b(5))o.G=true;if(b(6))o.A=true;if(b(9))o.START=true;o.present=true;return o;}
+  if(b(2))o.L=true;if(b(3))o.M=true;if(b(1))o.H=true;if(b(0))o.S=true;if(b(4))o.T=true;if(b(7))o.SU=true;if(MODERN){if(b(5))o.E=true;if(b(11))o.G=true;}else if(b(5))o.G=true;if(b(6))o.A=true;if(b(9))o.START=true;o.present=true;return o;}
 function sideInput(s,solo){const o={};readMap(KB[s],o);if(solo&&s===0)readMap(SOLO,o);if(s===0&&TOUCH.on)for(const k in TOUCH.o)if(TOUCH.o[k])o[k]=true;const p=padRead(s);for(const k in p)if(p[k])o[k]=true;
   if(o.T){o.L=true;o.M=true;}if(o.SU){o.S=true;o.H=true;}return o;}
 // pads drive the menus too (edge-triggered into menuKey)
@@ -175,18 +218,18 @@ if(window.CKBoot&&GS==='boot')CKBoot.hold(Infinity);
 function toTitle(){GS='title';idleT=0;DEMO=false;paused=false;if(M&&M.setPaused)M.setPaused(false);}
 function startDemo(){const pool=F.ROSTER.slice(0,8),r=Math.random;const a=pool[(r()*8)|0];let b=pool[(r()*8)|0];if(b===a)b=pool[(pool.indexOf(a)+3)%8];
   DEMO=true;demoT=0;startFight({mode:'demo',p1:a,p2:b,stage:F.STAGES[(r()*5)|0],cpu:[true,true],lvl:[2,2],seed:(r()*1e6)|0});}
-function startFight(c){cfg=c;M=F.match({p1:c.p1,p2:c.p2,team1:c.team1,team2:c.team2,seed:c.seed||((Math.random()*1e9)|0),training:c.mode==='training',infMeter:c.mode==='training'&&TR.inf});
+function startFight(c){cfg=c;M=F.match({modern:MODERN?[!(c.cpu&&c.cpu[0]),!(c.cpu&&c.cpu[1])]:null,p1:c.p1,p2:c.p2,team1:c.team1,team2:c.team2,seed:c.seed||((Math.random()*1e9)|0),training:c.mode==='training',infMeter:c.mode==='training'&&TR.inf});
   GS='fight';paused=false;M.setPaused&&M.setPaused(false);LATCH[0]={};LATCH[1]={};endT=0;FX.length=0;CAM.snap=true;BAN.length=0;shake=0;R0.clear&&R0.clear();RM.length=0;TR.hist.length=0;TR.last=null;OBR.hit=-1;OBR.words.length=0;
   for(const id of new Set([].concat(c.team1||[c.p1],c.team2||[c.p2])))preloadPages(id);
   if(c.mode==='training')resetTraining();}
 function resetTraining(){const E=M.E;E.f[0].x=W/2-120;E.f[1].x=W/2+120;for(const f of E.f){f.y=GROUND;f.vx=f.vy=0;f.hp=f.maxhp;f.move=null;f.mkey='';f.state='stand';f.hitstun=f.blockstun=f.kd=0;f.airHit=false;f.juggle=0;f.juggleFull=false;f.bigT=0;}E.projs.length=0;E.zones.length=0;E.f[0].face=1;E.f[1].face=-1;}
-function newSel(m,size){mode=m;sel={step:0,cur:[0,1],pick:[null,null],ready:[false,false],stage:-1,who:0,size:size||0,team:[[],[]]};
+function newSel(m,size){mode=m;sel={alt:[false,false],first:null,step:0,cur:[0,1],pick:[null,null],ready:[false,false],stage:-1,who:0,size:size||0,team:[[],[]]};
   if(m==='raid')sel.team[1]=['morningstar'];
   if(m==='versus2p')sel.cur=[0,1];GS='select';}
 function beginFromSelect(){const st=sel.stage<0?F.STAGES[(Math.random()*5)|0]:F.STAGES[sel.stage];
   if(mode==='arcade'){startArcade(sel.pick[0]);return;}
   if(sel.size){startFight({mode:mode,team1:sel.team[0],team2:sel.team[1],stage:st,cpu:[false,true],lvl:[diff,diff]});return;}
-  startFight({mode:mode==='training'?'training':'versus',p1:sel.pick[0],p2:sel.pick[1],stage:st,cpu:[false,mode==='versus'],lvl:[diff,diff],two:mode==='versus2p'});}
+  startFight({skin:mirrorSkins(sel.pick[0],sel.pick[1]),mode:mode==='training'?'training':'versus',p1:sel.pick[0],p2:sel.pick[1],stage:st,cpu:[false,mode==='versus'],lvl:[diff,diff],two:mode==='versus2p'});}
 function startArcade(suit){const pool=F.ROSTER.slice(0,8).filter(x=>x!==suit);let s=(Math.random()*1e9)|0;
   const R=()=>(s=(Math.imul(s,1664525)+1013904223)>>>0)/4294967296;for(let i=pool.length-1;i>0;i--){const j=(R()*(i+1))|0;[pool[i],pool[j]]=[pool[j],pool[i]];}
   ARC={suit,rung:0,autos:pool,base:diff,cont:0};GS='vs';endT=0;}
@@ -223,7 +266,7 @@ function menuKey(code,pad){
     else if(isUp(code)){if(mlPage>0){mlPage--;SFX.ui();}}else if(isDn(code)){if(mlPage<np-1){mlPage++;SFX.ui();}}
     else if(isBack(code)||isOk(code)){GS=mlFrom==='pause'?'fight':'menu';}                                        // from pause: back to the pause menu
     return;}
-  if(GS==='select'){selectKey(code);return;}
+  if(GS==='select'){selectKey(code,pad);return;}
   if(GS==='vs'){if(endT>40&&(isOk(code)||code==='Enter'))arcFight();else if(isBack(code)&&endT>40)toTitle();return;}
   if(GS==='fight'){
     if(paused){pauseKey(code);return;}
@@ -249,7 +292,7 @@ function doResult(o){
 
 /* ---- character select ---- */
 const GRID_COLS=7;
-function selectKey(code){
+function selectKey(code,pad){
   const ids=F.ROSTER,n=ids.length,two=mode==='versus2p';
   if(sel.step===2){                                            // the stage
     if(sel.size&&isBack(code)){sel.step=0;sel.team[sel.who].pop();return;}
@@ -267,7 +310,7 @@ function selectKey(code){
   const L_=two?code===h.l:isL(code),R_=two?code===h.r:isR(code),U_=two?code===h.u:isUp(code),D_=two?code===h.d:isDn(code);
   if(L_)mv(-1);else if(R_)mv(1);else if(U_)mv(-GRID_COLS);else if(D_)mv(GRID_COLS);
   else if((two&&((who===0&&(code==='KeyJ'||code==='Space'))||(who===1&&(code==='Numpad1'||code==='Comma'||code==='Enter'))))||(!two&&isOk(code))){
-    const id=ids[sel.cur[who]];if(locked(id)){SFX.block();return;}SFX.ok();
+    const id=ids[sel.cur[who]];if(locked(id)){SFX.block();return;}SFX.ok();sel.alt[who]=altHeld(who,pad);if(sel.first==null||!sel.pick[sel.first])sel.first=who;
     if(two){sel.pick[who]=id;sel.ready[who]=true;if(sel.ready[0]&&sel.ready[1])sel.step=2;return;}
     if(sel.size){const T=sel.team[sel.who];if(T.includes(id)){SFX.block();return;}T.push(id);sel.pick[sel.who]=id;
       if(T.length>=sel.size){if(sel.who===0&&mode!=='raid'){sel.who=1;sel.cur[1]=(sel.cur[0]+1)%8;}else sel.step=2;}return;}
@@ -275,9 +318,9 @@ function selectKey(code){
     if(mode==='arcade'){beginFromSelect();return;}
     if(sel.who===0){sel.who=1;sel.cur[1]=(sel.cur[0]+1)%8;}else sel.step=2;}
   else if(isBack(code)){
-    if(two){if(sel.ready[who]){sel.ready[who]=false;sel.pick[who]=null;}else GS='menu';return;}
+    if(two){if(sel.ready[who]){sel.ready[who]=false;sel.pick[who]=null;if(sel.first===who)sel.first=sel.pick[1-who]?1-who:null;}else GS='menu';return;}
     if(sel.size){const T=sel.team[sel.who];if(T.length&&!(mode==='raid'&&sel.who===1))T.pop();else if(sel.who===1&&mode!=='raid'){sel.who=0;sel.team[0].pop();}else GS='menu';return;}
-    if(sel.who===1){sel.who=0;sel.pick[0]=null;}else GS='menu';}
+    if(sel.who===1){sel.who=0;sel.pick[0]=null;sel.first=null;}else GS='menu';}
   else if(code==='KeyQ'||code==='KeyR'&&!two){/* random */let k=(Math.random()*8)|0;sel.cur[who]=k;SFX.ui();}
 }
 
@@ -507,11 +550,11 @@ function drawSuit(f,E){
   const inv=f.inv>0&&f.state!=='kd'&&!f.move?0.75:1;
   const cloak=f.cloakT>0?0.18+0.1*Math.sin(frame*0.5):1;
   if(f.state==='oblit')flash=Math.max(flash,0.25+0.2*Math.sin(frame*0.5));if(f.state==='dazed')flash=Math.max(flash,0.12+0.12*Math.sin(frame*0.25));
-  const ok=drawCell(f.id,p.name,f.x,f.y+(p.dy||0),f.face,k,{rot:p.rot,sy:p.sy,flash,flashCol:superGlow||f.state==='oblit'?'#ffd24a':f.c.rage&&f.rage?'#ff5a1a':f.brk>0||f.state==='dazed'?'#ffd24a':'#fff',alpha:inv*cloak*oa,hi:true});
+  const ok=drawCell(f.id,p.name,f.x,f.y+(p.dy||0),f.face,k,{rot:p.rot,sy:p.sy,flash,flashCol:superGlow||f.state==='oblit'?'#ffd24a':f.c.rage&&f.rage?'#ff5a1a':f.brk>0||f.state==='dazed'?'#ffd24a':'#fff',alpha:inv*cloak*oa,hi:true,skin:skinOf(f,M&&M.E)});
   if(F.isGiant(f)&&f.orbLit){X.save();X.globalCompositeOperation='lighter';const oy=f.y-F.heightOf(f)*0.71,ox=f.x+f.face*f.c.hurt[0]*0.45;const gg=X.createRadialGradient(ox,oy,2,ox,oy,60);gg.addColorStop(0,'rgba(240,200,255,.95)');gg.addColorStop(1,'rgba(177,75,255,0)');X.fillStyle=gg;X.beginPath();X.arc(ox,oy,60,0,7);X.fill();X.restore();}
   if(f.mark>0){X.save();X.strokeStyle='#ff3b3b';X.lineWidth=2;const my=f.y-F.heightOf(f)*0.6,rr=14+4*Math.sin(frame*0.3);X.beginPath();X.arc(f.x,my,rr,0,7);X.moveTo(f.x-rr-8,my);X.lineTo(f.x+rr+8,my);X.moveTo(f.x,my-rr-8);X.lineTo(f.x,my+rr+8);X.stroke();X.restore();}
   if(!ok)drawFallback(f,k,p);
-  if(f.bigT>0&&f.bigT<120&&(frame>>2)%2)drawCell(f.id,p.name,f.x,f.y,f.face,1,{alpha:0.35});}
+  if(f.bigT>0&&f.bigT<120&&(frame>>2)%2)drawCell(f.id,p.name,f.x,f.y,f.face,1,{alpha:0.35,skin:skinOf(f,M&&M.E)});}
 function drawFallback(f,k,p){                                       // atlases still decoding: a flat silhouette in the suit colour
   const h=f.c.hurt[1]*(f.bigT>0?2:1)*(p.sy||1),w=f.c.hurt[0]*(f.bigT>0?2:1);X.save();X.translate(f.x,f.y);X.scale(f.face,1);X.rotate(p.rot||0);
   X.fillStyle='#1a1f2b';X.strokeStyle=f.c.color;X.lineWidth=2;X.fillRect(-w*0.7,-h,w*1.4,h*0.6);X.strokeRect(-w*0.7,-h,w*1.4,h*0.6);
@@ -608,13 +651,27 @@ TR.prevIn={};
 function drawBoot(){const a=Math.min(1,bootT/30)*Math.min(1,(170-bootT)/30);X.fillStyle='#000';X.fillRect(0,0,W,H);X.globalAlpha=Math.max(0,a);
   txt('ANDERS & PARTNERS LLC  PRESENTS',W/2,H/2-58,'#48505e',13,false,'center');txt('CASTLE KILLSCREEN',W/2,H/2,'#7fd0ff',40,true,'center');
   X.fillStyle='#ff5bc8';X.fillRect(W/2-190,H/2+16,380*Math.min(1,bootT/90),3);txt('A CASTLE KILLSCREEN TITLE',W/2,H/2+44,'#9fb0bd',12,false,'center');X.globalAlpha=1;}
-function drawTitle(){drawStage('ishtar',null);X.fillStyle='rgba(5,7,13,.55)';X.fillRect(0,0,W,H);
-  const ids=['sandtrap','holyroller','foxeylady','solitaire','backdraft'];for(let i=0;i<ids.length;i++){const x=150+i*165,f=F.CHARS[ids[i]];drawCell(ids[i],'idle_'+(((frame/8)|0)+i)%4,x,GROUND+10,i<2?1:-1,0.95,{alpha:0.9});}
-  txt('FOG AND FIRE',W/2,150,'#ff7a3a',64,true,'center');txt('THE LUNAR PACT',W/2,186,'#cfd6e0',20,true,'center');
-  txt('— A MECH FIGHTING GAME —',W/2,212,'#9fb0bd',13,false,'center');
-  if((frame>>5)%2)txt('PRESS START',W/2,300,'#ffd24a',22,true,'center');
-  txt('Created by Joseph Coleman, Claude, ChatGPT, and Blender · Castle Killscreen · Anders & Partners',W/2,H-38,'#7a8494',11,false,'center');   // house credit line (PC Order 35)
-  txt('see it with your own two eyes',W/2,H-18,'#48505e',11,false,'center');}
+function drawTitle(){drawStage('ishtar',null);   // Joe 1130: no suits, no tagline; MOODY SCI-FI light: crushed blacks, red/orange haze, glints, glare
+  const hy=H*0.66;let g;
+  X.fillStyle='rgba(4,2,6,.74)';X.fillRect(0,0,W,H);
+  g=X.createLinearGradient(0,0,0,H);g.addColorStop(0,'rgba(24,4,8,.55)');g.addColorStop(.5,'rgba(110,26,10,.32)');g.addColorStop(.68,'rgba(255,104,30,.26)');g.addColorStop(1,'rgba(8,2,4,.88)');X.fillStyle=g;X.fillRect(0,0,W,H);
+  X.save();X.globalCompositeOperation='lighter';
+  g=X.createRadialGradient(W/2,hy,8,W/2,hy,W*.62);g.addColorStop(0,'rgba(255,140,60,.34)');g.addColorStop(.3,'rgba(200,56,20,.14)');g.addColorStop(1,'rgba(0,0,0,0)');X.fillStyle=g;X.fillRect(0,0,W,H);   // horizon glare
+  for(let i=0;i<2;i++){const ox=W*(i?.8:.2),a=Math.sin(frame/260+i*2.1)*.32+(i?.42:-.42);X.save();X.translate(ox,-20);X.rotate(a);   // slow searchlights
+    g=X.createLinearGradient(0,0,0,H*1.2);g.addColorStop(0,'rgba(255,170,96,.16)');g.addColorStop(1,'rgba(255,170,96,0)');X.fillStyle=g;X.beginPath();X.moveTo(-5,0);X.lineTo(5,0);X.lineTo(80,H*1.2);X.lineTo(-80,H*1.2);X.closePath();X.fill();X.restore();}
+  for(let i=0;i<14;i++){const sx=(i*197+53)%W,sy=hy-34+(i*71)%110,f=.5+.5*Math.sin(frame*.06*(1+i%3)+i*1.7),al=f*f*(i%4?.42:.9),c=i%3?'255,168,90':'255,64,36';   // glints with anamorphic streaks
+    X.fillStyle='rgba('+c+','+al+')';X.fillRect(sx-1,sy-1,3,3);
+    g=X.createLinearGradient(sx-64,0,sx+64,0);g.addColorStop(0,'rgba('+c+',0)');g.addColorStop(.5,'rgba('+c+','+(al*.55)+')');g.addColorStop(1,'rgba('+c+',0)');X.fillStyle=g;X.fillRect(sx-64,sy,128,1);}
+  X.restore();
+  for(let i=0;i<3;i++){const y=hy+14+i*38+Math.sin(frame/200+i)*6;g=X.createLinearGradient(0,y-30,0,y+30);g.addColorStop(0,'rgba(70,22,14,0)');g.addColorStop(.5,'rgba(96,36,20,.24)');g.addColorStop(1,'rgba(70,22,14,0)');X.fillStyle=g;X.fillRect(0,y-30,W,60);}   // low fog
+  X.save();X.globalCompositeOperation='lighter';X.globalAlpha=.16;for(const [dx,dy] of [[-3,0],[3,0],[0,-3],[0,3],[-7,0],[7,0]])txt('FOG AND FIRE',W/2+dx,160+dy,'#ff3a1a',64,true,'center');X.restore();
+  txt('FOG AND FIRE',W/2,160,'#ff7a3a',64,true,'center');
+  const fl=.5+.5*Math.sin(frame/90);X.save();X.globalCompositeOperation='lighter';g=X.createLinearGradient(0,0,W,0);g.addColorStop(0,'rgba(255,90,40,0)');g.addColorStop(.5,'rgba(255,186,130,'+(.28*fl)+')');g.addColorStop(1,'rgba(255,90,40,0)');X.fillStyle=g;X.fillRect(0,143,W,2);X.restore();   // title flare
+  txt('THE LUNAR PACT',W/2,198,'#e9d6c4',20,true,'center');
+  if(MODERN)txt('MODERN CONTROLS · SPECIAL + direction · hold RB / SPACE = ENHANCED · mash LIGHT = AUTO-COMBO',W/2,232,'#ffb347',12,false,'center');
+  if((frame>>5)%2)txt('PRESS START',W/2,300,'#ffb347',22,true,'center');
+  txt('Created by Joseph Coleman, Claude, ChatGPT, and Blender · Castle Killscreen · Anders & Partners',W/2,H-38,'#8a7468',11,false,'center');   // house credit line (PC Order 35)
+  txt('see it with your own two eyes',W/2,H-18,'#4e3c36',11,false,'center');}
 function drawMenu(){drawStage('pod19',null);X.fillStyle='rgba(5,7,13,.72)';X.fillRect(0,0,W,H);
   txt('FOG AND FIRE',W/2,70,'#ff7a3a',34,true,'center');txt('MAIN MENU',W/2,98,'#9fb0bd',13,false,'center');
   for(let i=0;i<MENU.length;i++){const s=i===menuI;txt((s?'▶ ':'')+MENU[i]+(s?' ◀':''),W/2,138+i*31,s?'#ffd24a':'#cfd6e0',s?19:16,s,'center');}
@@ -632,7 +689,9 @@ function drawSelect(){drawStage('crawler',null);X.fillStyle='rgba(5,7,13,.62)';X
     for(let s=0;s<2;s++){if(sel.cur[s]!==i)continue;if(!two&&s!==sel.who)continue;X.strokeStyle=s?'#ff5b6b':'#4b9bff';X.lineWidth=3;X.strokeRect(cx+2+s*3,cy+2+s*3,tw-4-s*6,th-4-s*6);txt(s?'P2':'P1',cx+(s?tw-8:8),cy+16,s?'#ff5b6b':'#4b9bff',11,true,s?'right':'left');}}
   // previews
   for(let s=0;s<2;s++){const id=sel.pick[s]||((two||s===sel.who||(s===1&&sel.who===1))?ids[sel.cur[s]]:null);if(!id||(!two&&s===1&&sel.who===0&&!sel.pick[1]))continue;if(locked(id))continue;
-    const c=F.CHARS[id],x=s?W-170:170;drawCell(id,(sel.pick[s]?'spec_4':'idle_'+(((frame/8)|0)%4)),x,300,s?-1:1,1.05,{});
+    const c=F.CHARS[id],x=s?W-170:170;const oid=sel.pick[1-s]||((two||1-s===sel.who)?ids[sel.cur[1-s]]:null),msk=SKIN_NONE[id]?[0,0]:mirrorSkins(s?oid:id,s?id:oid);
+    drawCell(id,(sel.pick[s]?'spec_4':'idle_'+(((frame/8)|0)%4)),x,300,s?-1:1,1.05,{skin:msk[s]});
+    if(oid===id&&!SKIN_NONE[id])txt(msk[s]?'ALT PAINT':'SHIPPED PAINT',x,330,'#ffb347',10,true,'center');
     txt(c.name,s?W-30:30,78,c.color,24,true,s?'right':'left');txt(c.pilot+' · '+c.style,s?W-30:30,98,'#9fb0bd',11,false,s?'right':'left');
     const stat=[['HULL',c.hp/1300],['POWER',c.dmgk/1.2],['SPEED',c.walk/3.6],['REACH',c.reach/1.25]];
     for(let k=0;k<4;k++){const yy=116+k*14,x0=s?W-30-160:30;txt(stat[k][0],s?W-30-166:30,yy+7,'#48505e',9,false,s?'right':'left');X.fillStyle='#1a1f2b';X.fillRect(s?x0:x0+48,yy,110,8);X.fillStyle=c.color;X.fillRect(s?x0:x0+48,yy,110*clamp(stat[k][1],0,1),8);}

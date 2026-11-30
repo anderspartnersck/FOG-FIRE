@@ -88,7 +88,7 @@ const tmp=document.createElement('canvas'),tg=tmp.getContext('2d');const TINTC=n
 // from its own atlas) swap places; every pixel keeps its shading. Done here on the shipped sprites: no new files, no render.
 // Mirror match: side 2 wears skin 1. Test: ?skin=backdraft:1,funadama:0 · ?skin=all:1 · ?skin=off. Render-only.
 const SKINQ={};(QS.get('skin')||'').split(',').forEach(t=>{const a=t.split(':');if(a[0])SKINQ[a[0]]=a[1]==null?1:+a[1]||0;});
-const SKIN_NONE={foxeylady:1};   // no paint to reverse (white/grey unpainted kit); her skins = the order-150 liveries once merged
+const SKIN_NONE={};   // 1130: FOXEY now wears A FOX (orange + cream), so her mirror alt is the reverse like everyone else
 // Joe 1130: "only have it matter when 2 players pick the same suit ... hold both triggers while selecting you can pick the
 // alt ... switch the opponent IF they pick the same one to go to the opposite". So: no mirror = everyone in the shipped
 // paint. In a mirror the FIRST to lock the suit decides: triggers held = they wear the ALT and the second gets the shipped

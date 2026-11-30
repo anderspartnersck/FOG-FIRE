@@ -705,7 +705,7 @@ function drawVS(){const r=F.LADDER[ARC.rung],foe=arcFoe(),a=F.CHARS[ARC.suit],b=
   txt('DUEL '+(ARC.rung+1)+' / '+F.LADDER.length,W/2,60,'#9fb0bd',14,true,'center');txt(r.title,W/2,92,'#ff7a3a',26,true,'center');txt(r.sub,W/2,118,'#cfd6e0',13,false,'center');
   drawCell(ARC.suit,'idle_'+(((frame/8)|0)%4),250,GROUND-10,1,1.15,{});drawCell(foe,'idle_'+(((frame/8)|0)%4),W-250,GROUND-10,-1,1.15,{});
   txt(a.name,250,GROUND+30,a.color,20,true,'center');txt(b.name,W-250,GROUND+30,b.color,20,true,'center');txt('VS',W/2,300,'#fff',54,true,'center');
-  txt('"'+b.call+'"',W-250,GROUND+50,'#9fb0bd',11,false,'center');
+  if(b.call)txt('"'+b.call+'"',W-250,GROUND+50,'#9fb0bd',11,false,'center');
   if(endT>40&&(frame>>4)%2)txt('PRESS START',W/2,H-24,'#ffd24a',16,true,'center');}
 function drawResults(){const E=M.E,w=M.winner,wf=w>=0?E.f[w]:null;drawStage(cfg.stage,E);X.fillStyle='rgba(5,7,13,.66)';X.fillRect(0,0,W,H);
   const who=w<0?'DRAW':(cfg.cpu[w]?'CPU':'P'+(w+1))+' WINS';txt(who,W/2,80,w<0?'#cfd6e0':'#ffd24a',40,true,'center');
@@ -744,7 +744,7 @@ function drawMovelist(){X.fillStyle='#05070d';X.fillRect(0,0,W,H);const c=F.CHAR
   txt('◀',16,44,'#7fd0ff',24,true);txt('▶',246,44,'#7fd0ff',24,true,'right');txt(fit_(c.name,22,190,true),131,44,c.color,22,true,'center');
   txt(fit_(c.pilot,13,236),131,66,'#cfd6e0',13,true,'center');txt(fit_(c.style,12,236),131,84,'#9fb0bd',12,false,'center');
   txt((c.cls||'SUIT')+' · hull '+c.hp,131,102,'#6a7487',12,false,'center');
-  const q=wrap_('"'+c.call+'"',13,236);for(let i=0;i<Math.min(2,q.length);i++)txt(q[i],131,410+i*18,'#cfd6e0',13,true,'center');
+  const q=c.call?wrap_('"'+c.call+'"',13,236):[];for(let i=0;i<Math.min(2,q.length);i++)txt(q[i],131,410+i*18,'#cfd6e0',13,true,'center');
   if(c.foilOf)txt(fit_('rides the '+F.CHARS[c.foilOf].name+' model',11,236),131,452,'#48505e',11,false,'center');
   if(locked(mlId))txt('LOCKED — clear ARCADE',131,470,'#ff9b5b',12,true,'center');
   txt((ids.indexOf(mlId)+1)+' / '+ids.length+(mlFrom==='pause'?' in this fight':''),131,492,'#48505e',11,false,'center');

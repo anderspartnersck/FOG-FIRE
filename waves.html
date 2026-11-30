@@ -480,7 +480,7 @@ function tickFX(){for(const p of fx){p.x+=p.vx;p.y+=p.vy;p.vy+=0.3;p.life--;}
 function drawFX(){for(const p of fx){X.globalAlpha=Math.max(0,Math.min(1,p.life/20));X.fillStyle=p.c;X.fillRect(p.x,p.y,3,3);}X.globalAlpha=1;}
 
 /* ============================ ANNOUNCER ============================ */
-const SPEC={backdraft:'OPENING GASKETS. PRIMING.',funadama:'DRUM-SOLO FROM MOBY DICK!',sandtrap:'I CAN SEE THROUGH YOU.',
+const SPEC={backdraft:'OPENING GASKETS. PRIMING.',sandtrap:'I CAN SEE THROUGH YOU.',
   angie:'COME AND TAKE IT.',foxeylady:'GET BEHIND ME.',holyroller:'INTO THE VORTEX.',poison:'HOLD YOUR BREATH.',
   solitaire:'I AM ONE THROUGH SIX.',kyle:'YOU SHOULD HAVE LOOKED CLOSER.',morningstar:'GRAVITY IS NOT A SUGGESTION.',
   lesher:'NOT MY FIRST WAR.',dave:'SEE IT YOURSELF.',chow:'THANKS FOR THE TECH.',league:'FOR THE GREATER GOOD.',oldglory:'HELLO, CAKE.',

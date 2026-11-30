@@ -7,7 +7,7 @@
 <!-- ============================================================
      FOG AND FIRE: THE LUNAR PACT — a Castle Killscreen MECH FIGHTING GAME.
      Anders & Partners LLC · Joseph Coleman, First Partner. Tight canon to the FOG AND FIRE screenplays.
-     North star: Gundam Wing; play model: Gundam Battle Assault / Street Fighter — 1v1 duels on a 2D plane,
+     North star: earnest pilot war melodrama; play model: the classic 2D versus fighter — 1v1 duels on a 2D plane,
      best of 3, chains, target combos, launchers, motion specials, one super per suit.
      The sim is lib/fight.js (deterministic, 60 Hz, seeded). The suits are 3D Blender builds (3D PIPELINE/
      games/fog-and-fire) drawn RENDER-ONLY from their atlases; nothing the renderer does touches the fight.
@@ -79,14 +79,14 @@ for(const t in STAGE_INFO)for(const L of ['far','mid','near'])plate(t,L);
 // also accepted. Either is used untinted; the old tinted squad look stays the fallback until the atlas syncs).
 function own(id,base,tint){return FAF_ATLAS[id]?{sid:id}:FAF_ATLAS[id+'_bk']?{sid:id+'_bk'}:{sid:base,tint};}
 const LOOK={sandtrap:{sid:'sandtrap_bk'},backdraft:{sid:'backdraft_bk'},holyroller:{sid:'holyroller_bk'},foxeylady:{sid:'foxeylady_bk'},
-  poison:{sid:'poison_bk'},solitaire:{sid:'solitaire_bk'},namor:{sid:'namor_bk'},angie:{sid:(ALT_SID.angie1119_bk&&FAF_ATLAS.angie1119_bk)?'angie1119_bk':'angie_bk'},morningstar:{sid:'morningstar'},
+  poison:{sid:'poison_bk'},solitaire:{sid:'solitaire_bk'},funadama:{sid:'namor_bk'},angie:{sid:(ALT_SID.angie1119_bk&&FAF_ATLAS.angie1119_bk)?'angie1119_bk':'angie_bk'},morningstar:{sid:'morningstar'},
   deadletter:own('deadletter','solitaire_bk',{col:'#5fd8ff',a:0.55,lift:0.18}),widow:own('widow','angie_bk',{col:'#d8f0c0',a:0.8,lift:0.12}),
   undertow:own('undertow','namor_bk',{col:'#14c4b0',a:0.75}),anvil:own('anvil','foxeylady_bk',{col:'#c08a22',a:0.75})};
 const tmp=document.createElement('canvas'),tg=tmp.getContext('2d');const TINTC=new Map();
 // COLOR SKINS (Joe 1130: "alt looks for each mech ... color skins ... for backdraft just reverse its color scheme. same with
 // most ... a new paint job, not a new render"). Skin 1 = REVERSED: the suit's two paint families (main + accent, found
 // from its own atlas) swap places; every pixel keeps its shading. Done here on the shipped sprites: no new files, no render.
-// Mirror match: side 2 wears skin 1. Test: ?skin=backdraft:1,namor:0 · ?skin=all:1 · ?skin=off. Render-only.
+// Mirror match: side 2 wears skin 1. Test: ?skin=backdraft:1,funadama:0 · ?skin=all:1 · ?skin=off. Render-only.
 const SKINQ={};(QS.get('skin')||'').split(',').forEach(t=>{const a=t.split(':');if(a[0])SKINQ[a[0]]=a[1]==null?1:+a[1]||0;});
 const SKIN_NONE={foxeylady:1};   // no paint to reverse (white/grey unpainted kit); her skins = the order-150 liveries once merged
 // Joe 1130: "only have it matter when 2 players pick the same suit ... hold both triggers while selecting you can pick the
@@ -904,7 +904,7 @@ function render(){X.imageSmoothingEnabled=true;
   else if(m==='versus')startFight({mode:'versus',p1,p2,stage:st,cpu:[false,true],lvl:[diff,diff]});
   else if(m==='arcade'){startArcade(p1);}
   else if(m==='tag'||m==='raid'){const L=k=>(QS.get(k)||'').split(',').filter(x=>F.CHARS[x]);const t1=L('t1').length?L('t1'):['sandtrap','solitaire','foxeylady'].slice(0,+(QS.get('n')||3));
-    const t2=m==='raid'?['morningstar']:(L('t2').length?L('t2'):['namor','angie','holyroller'].slice(0,t1.length));const auto=QS.has('auto');
+    const t2=m==='raid'?['morningstar']:(L('t2').length?L('t2'):['funadama','angie','holyroller'].slice(0,t1.length));const auto=QS.has('auto');
     startFight({mode:m,team1:t1,team2:t2,stage:st,cpu:[auto,true],lvl:[diff,diff],seed:+(QS.get('seed')||7)});}
   else if(m==='movelist'){mlId=p1;GS='movelist';}else if(m==='menu')GS='menu';else if(m==='select'){newSel('versus');}})();
 /* ---- PHONE PAD (1117): left thumb = stick (drag), right thumb = L M H S + TAG / ASSIST. Render-only input; ?touch=1 forces it. ---- */

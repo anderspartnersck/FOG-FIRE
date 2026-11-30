@@ -33,13 +33,15 @@ document.write('<script src="lib/'+(/[?&]classic\b/.test(location.search)?'fight
 'use strict';
 /* ============================ CORE ============================ */
 const C=document.getElementById('c'),X=C.getContext('2d');
-const W=960,H=540,F=FAFFight,GROUND=F.GROUND,MODERN=new URLSearchParams(location.search).get('ctl')==='modern';   // Joe 1130: button-first controls (test switch)
+const W=960,H=540,F=FAFFight,GROUND=F.GROUND,MODERN=new URLSearchParams(location.search).get('ctl')==='modern'||/\bfaf-league\b/.test(window.name||'');   // Joe 1130: button-first controls (test switch)
 if(F.setLenient)F.setLenient(!new URLSearchParams(location.search).has("strict"));   // Joe 1130: lenient motions (diagonal optional); ?strict = the old reading
 const CLASSIC=!F.isGiant;   // the frozen pre-1117 engine: shim the scale helpers the renderer asks for
 if(CLASSIC){F.isGiant=()=>false;F.heightOf=f=>f.c.hurt[1]*(f.bigT>0?2:1);F.benchNext=()=>-1;}
 function fit(){const s=Math.min(innerWidth/W,innerHeight/H);C.style.width=((W*s)|0)+'px';C.style.height=((H*s)|0)+'px';}
 addEventListener('resize',fit);fit();
 const QS=new URLSearchParams(location.search||'');
+const KD_NEW=QS.get('kd')!=='old';   // 1130 Joe: "push the initial renders ... better than previous" -> the new knockdowns are the DEFAULT; ?kd=old = the old falls     // 1130-162 §3: the new knockdowns by size (kneel / sit-down / collapse) on page 0's down_0..2; default = the old falls, kept as down_kd0_0..2 on page 4
+const DOWNFX=QS.get('downfx')==='1';   // 1130-162: render-only damage FX on hurt / knocked-down suits (joint light, arcs, sparks, vent smoke); default OFF
 const FONT=(px,b)=>(b?'bold ':'')+px+'px "Courier New",monospace';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 let frame=0;
@@ -71,8 +73,22 @@ const STAGE_INFO={
   ishtar:{name:'ISHTAR · VENUS',sub:'sulfur fog · the rebuild',sky:['#3a2e08','#6a5410'],acc:'#ffd24a'}};
 // 1119: NEW QOM = the 1118 Atmodome + Air Command hangar plates (env_bk/newqom1118) by default; ?qom=1117 = the old in-the-wall plates
 const PLATE_DIR={newqom:QS.get('qom')==='1117'?'newqom':'newqom1118'};
-const plate=(t,L)=>img('env_bk/'+(PLATE_DIR[t]||t)+'/1x/'+L);
-for(const t in STAGE_INFO)for(const L of ['far','mid','near'])plate(t,L);
+const plate1=(t,L)=>img('env_bk/'+(PLATE_DIR[t]||t)+'/1x/'+L);
+// 1130 WORLD SCALE (render-only). The stage plates were shot (3D PIPELINE bk_env.py: camera 66 m from the fight line, eye
+// 8 m, 30 mm lens on a 36 mm sensor, 1056 px wide) at 1056*30/36/66 = 13.33 px per metre at the fight line, for a 10 m suit.
+// The suits are drawn bigger than that: canon SANDTRAP is 12 m (docs/LORE-FIGHTER-1117.md) and is drawn 172*1.12 = 193 px,
+// i.e. 16.05 px/m, so every structure behind them read about 0.83x its true size. PLATE_K scales each plate about the
+// fight-line ground point (480, GROUND) -- the same as a longer lens on the same camera, so the floor still meets the feet
+// and perspective stays true -- putting the world on the suits' scale. A stage re-shot at the game's scale sets its own
+// PLATE_K (1 = already matched). Plates of the stage on screen come from the 2x masters when they exist (sharp at zoom).
+const PLATE_K0=(()=>{const k=F.CHARS.sandtrap.hurt[1]*1.12/12/(1056*30/36/66);return k>1&&k<1.6?k:1;})(),PLATE_K={};
+const PLATE2={key:'',L:{}};
+function plate(t,L){const d=PLATE_DIR[t]||t,im1=plate1(t,L);if(LITE)return im1;
+  if(PLATE2.key!==d){PLATE2.key=d;PLATE2.L={};}   // only the current stage's 2x set is held (perf budget)
+  let im=PLATE2.L[L];if(!im){im=PLATE2.L[L]=new Image();im._ok=false;let i=0;const next=()=>{if(i>=BASES.length){im._bad=true;return;}const b=BASES[i++];im.src=b[0]+'env_bk/'+d+'/'+L+'.'+b[1];};
+    im.onload=()=>{im._ok=true;};im.onerror=next;next();}
+  return im._ok?im:im1;}
+for(const t in STAGE_INFO)for(const L of ['far','mid','near'])plate1(t,L);
 
 // suit -> atlas + render tint. The Great Ones ride a squad model in their own colours until they get Blender builds
 // (1125-52B: the Great Ones have their own Blender models, atlas sid = the plain id, e.g. deadletter; an <id>_bk build is
@@ -124,6 +140,12 @@ function skinned(im,sid,n,key){if(!n||!im._ok)return im;const R=skinRecipe(sid);
     const v=Math.min(1,Math.min(1.15,q[2]/Math.max(src[2],1e-3))*dst[2]),s=dst[1],h=dst[0]/60,ii=Math.floor(h)%6,fr=h-Math.floor(h),P=v*(1-s),Q=v*(1-s*fr),T=v*(1-s*(1-fr));
     const rgb=[[v,T,P],[Q,v,P],[P,v,T],[P,Q,v],[T,P,v],[v,P,Q]][ii];D[i]=rgb[0]*255;D[i+1]=rgb[1]*255;D[i+2]=rgb[2]*255;}
   g.putImageData(I,0,0);c._ok=true;c.naturalWidth=c.width;SKC.set(kk,c);return c;}
+// SIZE CLASS (render-only, menus): a suit's size = its standing hurtbox height from lib/fight.js (SCALE hurt[1]: EXO 78-80,
+// SUIT 158-186, HEAVY 204-208, GIANT 412); in the fight the sprite is drawn 1.12x that. Menus show every suit relative to the
+// biggest: fraction = sqrt(height / tallest), floor 0.45, so the giant fills its frame, heavies > suits > exos, all legible.
+const sizeFrac=id=>{let m=0;for(const r of F.ROSTER)m=Math.max(m,F.CHARS[r].hurt[1]);return Math.max(0.45,Math.sqrt(F.CHARS[id].hurt[1]/m));};
+// draw a suit standing on (x,y) with its idle figure h*sizeFrac(id) px tall (h = the tallest suit's height in that frame)
+function drawSized(id,name,x,y,face,h,o){return drawCell(id,name,x,y,face,h*sizeFrac(id)/(1.12*F.CHARS[id].hurt[1]),o);}
 function sk(id){const L=LOOK[id]||LOOK.sandtrap,A=FAF_ATLAS[L.sid],c=F.CHARS[id];return A&&c?c.hurt[1]*1.12/A.vh:1;}
 function drawCell(id,name,x,y,face,k,o){
   o=o||{};const L=LOOK[id]||LOOK.sandtrap,sid=L.sid,A=FAF_ATLAS[sid];if(!A)return false;k*=sk(id);
@@ -199,9 +221,12 @@ function pollPadMenus(){for(let i=0;i<2;i++){const p=padRead(i);if(!p.present)co
 
 /* ============================ PERSISTENCE (unlocks only) ============================ */
 let SAVE=(()=>{try{return JSON.parse(localStorage.getItem('faf_duel'))||{};}catch(e){return {};}})();
-function save(){try{localStorage.setItem('faf_duel',JSON.stringify(SAVE));}catch(e){}}
-if(QS.has('unlock'))SAVE.clear=1;
-const locked=id=>!!F.CHARS[id].lock&&!SAVE.clear;
+// ?unlock (the league cab): every suit and Great One open for this session only. It is its OWN flag, never written into
+// SAVE, and save() is a no-op in this mode. The cab also names its frame "faf-league" and adds #unlock, so the unlock holds
+// even when a browser drops the query string of a local framed page.
+const UNLOCK_ALL=QS.has('unlock')||/(^#|[#&])unlock\b/.test(location.hash||'')||/\bfaf-league\b/.test(window.name||'');
+function save(){if(UNLOCK_ALL)return;try{localStorage.setItem('faf_duel',JSON.stringify(SAVE));}catch(e){}}
+const locked=id=>!!F.CHARS[id].lock&&!SAVE.clear&&!UNLOCK_ALL;
 
 /* ============================ STATE ============================ */
 let GS=QS.has('noboot')?'title':'boot',bootT=0,idleT=0,endT=0,paused=false,pauseI=0,pauseSub='';
@@ -219,7 +244,7 @@ function toTitle(){GS='title';idleT=0;DEMO=false;paused=false;if(M&&M.setPaused)
 function startDemo(){const pool=F.ROSTER.slice(0,8),r=Math.random;const a=pool[(r()*8)|0];let b=pool[(r()*8)|0];if(b===a)b=pool[(pool.indexOf(a)+3)%8];
   DEMO=true;demoT=0;startFight({mode:'demo',p1:a,p2:b,stage:F.STAGES[(r()*5)|0],cpu:[true,true],lvl:[2,2],seed:(r()*1e6)|0});}
 function startFight(c){cfg=c;M=F.match({modern:MODERN?[!(c.cpu&&c.cpu[0]),!(c.cpu&&c.cpu[1])]:null,p1:c.p1,p2:c.p2,team1:c.team1,team2:c.team2,seed:c.seed||((Math.random()*1e9)|0),training:c.mode==='training',infMeter:c.mode==='training'&&TR.inf});
-  GS='fight';paused=false;M.setPaused&&M.setPaused(false);LATCH[0]={};LATCH[1]={};endT=0;FX.length=0;CAM.snap=true;BAN.length=0;shake=0;R0.clear&&R0.clear();RM.length=0;TR.hist.length=0;TR.last=null;OBR.hit=-1;OBR.words.length=0;
+  GS='fight';paused=false;M.setPaused&&M.setPaused(false);LATCH[0]={};LATCH[1]={};endT=0;FX.length=0;DFX_P.length=0;CAM.snap=true;BAN.length=0;shake=0;R0.clear&&R0.clear();RM.length=0;TR.hist.length=0;TR.last=null;OBR.hit=-1;OBR.words.length=0;
   for(const id of new Set([].concat(c.team1||[c.p1],c.team2||[c.p2])))preloadPages(id);
   if(c.mode==='training')resetTraining();}
 function resetTraining(){const E=M.E;E.f[0].x=W/2-120;E.f[1].x=W/2+120;for(const f of E.f){f.y=GROUND;f.vx=f.vy=0;f.hp=f.maxhp;f.move=null;f.mkey='';f.state='stand';f.hitstun=f.blockstun=f.kd=0;f.airHit=false;f.juggle=0;f.juggleFull=false;f.bigT=0;}E.projs.length=0;E.zones.length=0;E.f[0].face=1;E.f[1].face=-1;}
@@ -408,7 +433,7 @@ function onEvents(ev){
     }}}
 function tickFX(){for(const p of FX){p.life--;if(p.ring){p.r+=(p.max-p.r)*0.3;continue;}p.x+=p.vx;p.y+=p.vy;p.vy+=0.12;p.vx*=0.96;}
   for(let i=FX.length-1;i>=0;i--)if(FX[i].life<=0)FX.splice(i,1);for(const b of BAN)b.life--;for(let i=BAN.length-1;i>=0;i--)if(BAN[i].life<=0)BAN.splice(i,1);
-  if(shake>0)shake*=0.82;if(shake<0.3)shake=0;if(flashW>0)flashW-=0.06;}
+  if(shake>0)shake*=0.82;if(shake<0.3)shake=0;if(flashW>0)flashW-=0.06;if(DOWNFX&&GS==='fight'&&!paused)dfxTick();}
 function drawFX(){X.save();X.globalCompositeOperation='lighter';
   // PERF 1117 (HIGH TABLE docs/PERF-3D-RULES.md 2): draw at most the 90 newest sparks/rings (they all still spawn + age)
   for(let i=Math.max(0,FX.length-90);i<FX.length;i++){const p=FX[i];const a=clamp(p.life/p.max,0,1);if(p.ring){X.strokeStyle=p.col;X.globalAlpha=a;X.lineWidth=3;X.beginPath();X.arc(p.x,p.y,p.r,0,7);X.stroke();continue;}
@@ -418,18 +443,22 @@ function drawFX(){X.save();X.globalCompositeOperation='lighter';
 /* ============================ STAGE ============================ */
 /* ---- THE CAMERA (1117, render-only): zooms to frame both full bodies; a giant pulls it out, two exos pull it in.
    docs/LORE-FIGHTER-1117.md §1d. ?cam=0 = the old fixed 1:1 view. ---- */
+// zoom floor: 0.92 while the plates were drawn 1056 wide; the world-scaled plates are 1056*PLATE_K wide, so the camera may
+// pull out further (a jumping giant) before a plate edge could show: near layer needs W/z <= 1056*PLATE_K.
+const ZMIN=PLATE_K0>1.15?0.8:0.92;
 const CAM={z:1,x0:0,y0:0,on:QS.get('cam')!=='0'&&!CLASSIC,snap:true};const CAM0={z:1,x0:0,y0:0};
-function camTarget(E){if(!CAM.on||!E)return CAM0;let L=1e9,R=-1e9,T=1e9;
-  for(const f of E.f){const k=f.bigT>0?2:1,hw=f.c.hurt[0]*k,h=F.heightOf(f);L=Math.min(L,f.x-hw-60);R=Math.max(R,f.x+hw+60);T=Math.min(T,f.y-h-46);}
-  const B=GROUND+34,spanX=Math.max(R-L,330),spanY=B-T;let z=clamp(Math.min(W/spanX,(H-66)/spanY),0.92,1.9);
-  if(E.freeze>0)z*=1.06;const vw=W/z;let x0=(L+R)/2-vw/2;x0=vw>=W?(W-vw)/2:clamp(x0,0,W-vw);return {z,x0,y0:B-H/z};}
+function camTarget(E){if(!CAM.on||!E)return CAM0;let L=1e9,R=-1e9,T=1e9,Tp=1e9;
+  for(const f of E.f){const k=f.bigT>0?2:1,hw=f.c.hurt[0]*k,h=F.heightOf(f);L=Math.min(L,f.x-hw-60);R=Math.max(R,f.x+hw+60);T=Math.min(T,f.y-h-46);Tp=Math.min(Tp,f.y-h*1.12-16);}   // Tp: the drawn sprite top (1.12 = sk) + a small margin
+  const B=GROUND+34,spanX=Math.max(R-L,330),spanY=B-T;let z=clamp(Math.min(W/spanX,(H-66)/spanY),ZMIN,1.9);
+  if(E.freeze>0)z*=1.06;const vw=W/z;let x0=(L+R)/2-vw/2;x0=vw>=W?(W-vw)/2:clamp(x0,0,W-vw);
+  return {z,x0,y0:Math.min(B-H/z,Tp)};}   // zoom floor hit (a giant in the air): the view rises with the head instead of cropping it
 function camStep(E){const t=camTarget(E);if(CAM.snap){Object.assign(CAM,t);CAM.snap=false;return;}const e=0.085;CAM.z+=(t.z-CAM.z)*e;CAM.x0+=(t.x0-CAM.x0)*e;CAM.y0+=(t.y0-CAM.y0)*e;
   const vw=W/CAM.z;CAM.x0=vw>=W?(W-vw)/2:clamp(CAM.x0,0,W-vw);CAM.y0=Math.min(CAM.y0,GROUND+34-H/CAM.z);}
 function camApply(c,pf){const z=1+(c.z-1)*pf,x0=c.x0*pf,y0=c.y0*pf;X.scale(z,z);X.translate(-x0,-y0);}
 function drawStage(t,E,cam){const S=STAGE_INFO[t]||STAGE_INFO.pod19;cam=cam||CAM0;
   const g=X.createLinearGradient(0,0,0,H);g.addColorStop(0,S.sky[0]);g.addColorStop(1,S.sky[1]);X.fillStyle=g;X.fillRect(0,0,W,H);
   let any=false;
-  for(const [L,pf] of [['far',0.35],['mid',0.65],['near',1]]){const im=plate(t,L);if(im._ok){any=true;X.save();camApply(cam,pf);X.imageSmoothingEnabled=true;X.drawImage(im,-48,0,1056,540);X.restore();}}
+  for(const [L,pf] of [['far',0.35],['mid',0.65],['near',1]]){const im=plate(t,L);if(im._ok){any=true;X.save();camApply(cam,pf);X.imageSmoothingEnabled=true;const pk=PLATE_K[PLATE_DIR[t]||t]||PLATE_K0;X.drawImage(im,480-528*pk,GROUND-GROUND*pk,1056*pk,540*pk);X.restore();}}
   X.save();camApply(cam,1);
   if(!any){X.fillStyle='#0b0e16';X.fillRect(-200,GROUND,W+400,H);X.strokeStyle=S.acc;X.globalAlpha=0.4;X.beginPath();X.moveTo(-200,GROUND);X.lineTo(W+200,GROUND);X.stroke();X.globalAlpha=1;}
   // fog of the theater (render-only)
@@ -505,6 +534,10 @@ function poseOf(f){
   if(st==='dazed'||st==='oblit'||st==='obliterated')return P;
   const tr=trPick(f,r,{phase:M?M.phase:'fight',pt:M?M.pt:0,winner:M&&M.E?M.E.winner:-1,t:M&&M.E?M.E.t:0,ground:GROUND});
   return tr?{name:tr[0]+'_'+tr[1],rot:0,sy:1,dy:L.dy,hide:false,set:[tr[0],TRN[tr[0]]],alt:P}:P;}
+// 1130-162 §3: which knockdown drawing. Default (no ?kd=new): the OLD fall, kept as down_kd0_<i> on its own page, once that
+// page has decoded; an atlas without it (not yet synced) draws down_<i>. Render-only: the sim and the kd timing are untouched.
+function kdOld(f,i){if(KD_NEW)return null;const L=LOOK[f.id]||LOOK.sandtrap,A=FAF_ATLAS[L.sid],fr=A&&A.frames['down_kd0_'+i];
+  return fr&&(!fr[2]||sheet(L.sid,'color',fr[2])._ok)?'down_kd0_'+i:null;}
 function poseLegacy(f){
   const m=f.move,st=f.state,r=rmem(f);let act='idle',i=((f.animT/8)|0)%4,rot=0,sy=1,dy=0,dmg=true,hide=false;
   if(st==='dazed'){act='hit';i=((f.animT/14)|0)%2;rot=0.05*Math.sin(f.animT*0.11);dmg=false;return {name:'hit_d2_'+i,rot,sy,dy,hide};}
@@ -522,7 +555,7 @@ function poseLegacy(f){
     else {act='heavy';i=ph===0?Math.min(2,(pr*3)|0):ph===1?3:4+Math.min(1,(pr*2)|0);}
     if(m.crouch)sy=0.86;if(k==='2H')rot=ph===1?-0.24:ph===2?-0.12:-0.04;if(k==='3H'){rot=ph>=1?0.18:0.06;sy=0.8;}
     if(m.air&&!m.isSpecial)rot+=0.08;if(k==='THROW'&&f.connected){act='heavy';i=3;rot=-0.12;}}
-  else if(f.kd>0){act='down';i=f.kd>14?2:f.kd>6?1:0;dmg=false;}
+  else if(f.kd>0){act='down';i=f.kd>14?2:f.kd>6?1:0;dmg=false;const kn=kdOld(f,i);if(kn)return {name:kn,rot,sy,dy,hide};}
   else if(f.airHit||st==='hitstun'){act='hit';i=f.hitstun>6&&!f.airHit?0:1;if(f.airHit)rot=clamp(-f.vy*0.035,-0.5,0.5);}
   else if(st==='block'||f.blockstun>0){act='block';const raw=(M&&M.E.buf[f.side].raw)||{};if(raw.d)sy=0.84;}
   else if(f.y<GROUND){if(r.boostT>0){act='boost';i=0;}else{act='air';i=f.vy<0?0:1;}}
@@ -550,15 +583,93 @@ function drawSuit(f,E){
   const inv=f.inv>0&&f.state!=='kd'&&!f.move?0.75:1;
   const cloak=f.cloakT>0?0.18+0.1*Math.sin(frame*0.5):1;
   if(f.state==='oblit')flash=Math.max(flash,0.25+0.2*Math.sin(frame*0.5));if(f.state==='dazed')flash=Math.max(flash,0.12+0.12*Math.sin(frame*0.25));
-  const ok=drawCell(f.id,p.name,f.x,f.y+(p.dy||0),f.face,k,{rot:p.rot,sy:p.sy,flash,flashCol:superGlow||f.state==='oblit'?'#ffd24a':f.c.rage&&f.rage?'#ff5a1a':f.brk>0||f.state==='dazed'?'#ffd24a':'#fff',alpha:inv*cloak*oa,hi:true,skin:skinOf(f,M&&M.E)});
+  const dsh=DOWNFX?dfxPre(f,r):null,dx=dsh?dsh[0]:0,dy=dsh?dsh[1]:0;   // 162: the damage shake moves this sprite only
+  const ok=drawCell(f.id,p.name,f.x+dx,f.y+(p.dy||0)+dy,f.face,k,{rot:p.rot,sy:p.sy,flash,flashCol:superGlow||f.state==='oblit'?'#ffd24a':f.c.rage&&f.rage?'#ff5a1a':f.brk>0||f.state==='dazed'?'#ffd24a':'#fff',alpha:inv*cloak*oa,hi:true,skin:skinOf(f,M&&M.E)});
   if(F.isGiant(f)&&f.orbLit){X.save();X.globalCompositeOperation='lighter';const oy=f.y-F.heightOf(f)*0.71,ox=f.x+f.face*f.c.hurt[0]*0.45;const gg=X.createRadialGradient(ox,oy,2,ox,oy,60);gg.addColorStop(0,'rgba(240,200,255,.95)');gg.addColorStop(1,'rgba(177,75,255,0)');X.fillStyle=gg;X.beginPath();X.arc(ox,oy,60,0,7);X.fill();X.restore();}
   if(f.mark>0){X.save();X.strokeStyle='#ff3b3b';X.lineWidth=2;const my=f.y-F.heightOf(f)*0.6,rr=14+4*Math.sin(frame*0.3);X.beginPath();X.arc(f.x,my,rr,0,7);X.moveTo(f.x-rr-8,my);X.lineTo(f.x+rr+8,my);X.moveTo(f.x,my-rr-8);X.lineTo(f.x,my+rr+8);X.stroke();X.restore();}
+  if(DOWNFX&&ok)dfxDraw(f,r,p,f.x+dx,f.y+(p.dy||0)+dy,k,inv*cloak*oa);
   if(!ok)drawFallback(f,k,p);
   if(f.bigT>0&&f.bigT<120&&(frame>>2)%2)drawCell(f.id,p.name,f.x,f.y,f.face,1,{alpha:0.35,skin:skinOf(f,M&&M.E)});}
 function drawFallback(f,k,p){                                       // atlases still decoding: a flat silhouette in the suit colour
   const h=f.c.hurt[1]*(f.bigT>0?2:1)*(p.sy||1),w=f.c.hurt[0]*(f.bigT>0?2:1);X.save();X.translate(f.x,f.y);X.scale(f.face,1);X.rotate(p.rot||0);
   X.fillStyle='#1a1f2b';X.strokeStyle=f.c.color;X.lineWidth=2;X.fillRect(-w*0.7,-h,w*1.4,h*0.6);X.strokeRect(-w*0.7,-h,w*1.4,h*0.6);
   X.fillRect(-w*0.5,-h*0.4,w*0.35,h*0.4);X.fillRect(w*0.15,-h*0.4,w*0.35,h*0.4);if(f.move){X.fillStyle=f.c.color;X.fillRect(w*0.5,-h*0.8,w*1.2,10);}X.restore();}
+
+/*@downfx*/
+/* ---- DAMAGE FX (1130-162, render-only, ?downfx=1; default OFF until Joe plays it) ----
+   Joe 1130: hurt and knocked-down suits bleed hot light from the joint seams, arc and spark, shake on their own sprite (not
+   the camera), and the HEAVY / GIANT suits smoke from their back vents. Strength = size class (biggest = most) x damage
+   taken (low hull = more); it peaks in the knockdown and fades on the get-up. The joints are found on the drawing itself:
+   the frame's opaque body box (read once per frame from the 1x colour sheet, cached), target points per pose shape snapped
+   onto the body; if the sheet can't be read (file://), the atlas anchor + idle height give the box. Reads the fighter, never
+   writes it (sim untouched); its own PRNG, never Math.random. PERF: 4 sprites baked once (no shadowBlur, no per-frame
+   gradients), at most DFX_CAP particles for the whole fight, at most 3 arcs per suit per tick. */
+const DFX_CLS={EXO:0.5,SUIT:0.72,HEAVY:0.9,GIANT:1},DFX_CAP=140,DFX_P=[],DFX_BOX=new Map();let DFX_S=null,dfxSeed=0x162;
+const dr=()=>((dfxSeed=(Math.imul(dfxSeed,1664525)+1013904223)>>>0)/4294967296);
+function dfxBake(){const mk=(n,fn)=>{const c=document.createElement('canvas');c.width=c.height=n;fn(c.getContext('2d'),n/2);return c;};
+  const rad=(stops)=>(g,r)=>{const q=g.createRadialGradient(r,r,0,r,r,r);for(const s of stops)q.addColorStop(s[0],s[1]);g.fillStyle=q;g.fillRect(0,0,r*2,r*2);};
+  DFX_S={glow:mk(64,rad([[0,'rgba(255,246,214,1)'],[0.18,'rgba(255,196,96,.85)'],[0.5,'rgba(255,110,30,.32)'],[1,'rgba(255,60,0,0)']])),
+    core:mk(24,rad([[0,'rgba(255,255,250,1)'],[0.45,'rgba(255,230,170,.7)'],[1,'rgba(255,200,120,0)']])),
+    spark:mk(16,rad([[0,'rgba(255,255,255,1)'],[0.3,'rgba(190,230,255,.9)'],[1,'rgba(90,170,255,0)']])),
+    smoke:mk(48,rad([[0,'rgba(58,56,60,.55)'],[0.55,'rgba(46,44,50,.28)'],[1,'rgba(30,30,36,0)']]))};}
+function dfxFrame(A,name){return A.frames[name]||A.frames[name.replace(/_d[12]_/,'_')]||A.frames[name.replace(/_\d+$/,'_0')]||A.frames.idle_0;}
+// the body box + 5 joint seams + 2 back vents of one drawing, in its cell's pixels
+function dfxBox(sid,A,name){const fr=dfxFrame(A,name),key=sid+'|'+fr.join(','),hit=DFX_BOX.get(key);if(hit)return hit;
+  const cw=A.cell[0],ch=A.cell[1],ax=A.anchor[0],ay=A.anchor[1],G=4,im=sheet(sid,'color',fr[2]||0);let m=null,x0=1e9,y0=1e9,x1=-1,y1=-1;
+  if(im._ok&&!dfxBox.taint){try{const c=document.createElement('canvas');c.width=Math.ceil(cw/G);c.height=Math.ceil(ch/G);const g=c.getContext('2d');
+      g.drawImage(im,fr[0]*cw,fr[1]*ch,cw,ch,0,0,c.width,c.height);const d=g.getImageData(0,0,c.width,c.height).data;m={w:c.width,h:c.height,a:new Uint8Array(c.width*c.height)};
+      for(let i=0;i<m.a.length;i++)if(d[i*4+3]>120){m.a[i]=1;const x=i%m.w,y=(i/m.w)|0;x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);}
+      if(x1<0)m=null;else{x0*=G;y0*=G;x1=(x1+1)*G;y1=(y1+1)*G;}}catch(e){dfxBox.taint=true;m=null;}}
+  if(!m){const v=A.vh,lo=/^(down|tr_getup)/.test(name);x0=ax-(lo?0.62:0.3)*v;x1=ax+(lo?0.62:0.3)*v;y0=ay-(lo?0.4:1)*v;y1=ay;}
+  const bw=x1-x0,bh=y1-y0,wide=bw>bh*1.15;
+  const T=wide?[[0.2,0.55],[0.38,0.42],[0.56,0.46],[0.74,0.52],[0.86,0.66]]:[[0.34,0.24],[0.66,0.26],[0.5,0.5],[0.38,0.76],[0.62,0.8]];
+  const V=wide?[[0.3,0.12],[0.46,0.08]]:[[0.22,0.14],[0.3,0.3]];         // back vents: the cell's drawings face +x, so the back is low x
+  const snap=(t)=>{const px=x0+t[0]*bw,py=y0+t[1]*bh;if(!m)return [px,py];let best=1e18,bx=px,by=py;
+    for(let y=1;y<m.h-1;y++)for(let x=1;x<m.w-1;x++){const i=y*m.w+x;if(!m.a[i])continue;const inn=m.a[i-1]&m.a[i+1]&m.a[i-m.w]&m.a[i+m.w];
+      const cx=(x+0.5)*G,cy=(y+0.5)*G,dd=(cx-px)*(cx-px)+(cy-py)*(cy-py)+(inn?0:400);if(dd<best){best=dd;bx=cx;by=cy;}}return [bx,by];};
+  const b={x0,y0,x1,y1,ax,ay,pts:T.map(snap),vents:V.map(snap)};if(m||dfxBox.taint)DFX_BOX.set(key,b);return b;}
+// once per sim tick: the level (rises fast, fades slow) + the shake; returns the sprite's screen-local offset
+function dfxPre(f,r){const cls=DFX_CLS[f.c.cls]||0.72;
+  if(r.dfxF!==frame){r.dfxF=frame;const dmg=1-clamp(f.hp/f.maxhp,0,1),kd=f.kd>0&&!f.move;let t;
+    if(/^(ko|oblit|obliterated)$/.test(f.state))t=0;                         // the destroyed drawings carry their own damage
+    else if(kd)t=(0.55+0.45*dmg)*(f.kd<=12?f.kd/12:1);                       // the peak; the get-up (last 12 kd ticks) fades it
+    else if(f.state==='dazed')t=0.5+0.4*dmg;
+    else if(f.hitstun>0||f.airHit)t=0.22+0.45*dmg;
+    else t=Math.max(0,dmg-0.4)*0.55;                                           // low hull: a steady leak
+    const L=r.dfxL||0;r.dfxL=L+(t-L)*(t>L?0.35:0.06);r.dfxI=r.dfxL*cls;
+    if(r.dfxI>0.12&&dr()<0.1+0.5*r.dfxI)r.dfxArc=(r.dfxArc||0)+1;                // an arc this tick (drawn + spent in dfxDraw)
+    const a=r.dfxI*(kd?2.6:1.4)*(cls>=0.9?1.35:1)*(r.dfxArc?1:0.35);r.dfxSh=r.dfxI>0.1?[(dr()-0.5)*2*a,(dr()-0.5)*a]:null;}
+  return r.dfxSh;}
+function dfxW(x,y,face,rot,kk,sy,ax,ay,pt){const lx=(pt[0]-ax)*kk,ly=(pt[1]-ay)*kk*sy,c=Math.cos(rot),s=Math.sin(rot);return [x+face*(c*lx-s*ly),y+s*lx+c*ly];}
+function dfxDraw(f,r,p,x,y,k,alpha){const I=r.dfxI||0;if(I<0.02)return;if(!DFX_S)dfxBake();
+  const L=LOOK[f.id]||LOOK.sandtrap,A=FAF_ATLAS[L.sid];if(!A)return;const kk=k*sk(f.id),b=dfxBox(L.sid,A,p.name),rot=p.rot||0,sy=p.sy||1;
+  const P=b.pts.map(q=>dfxW(x,y,f.face,rot,kk,sy,b.ax,b.ay,q)),u=kk,n=Math.min(5,1+Math.ceil(I*4.2)),big=(DFX_CLS[f.c.cls]||0)>=0.9;
+  X.save();X.globalCompositeOperation='lighter';
+  for(let j=0;j<n;j++){const ph=Math.sin(frame*0.37+j*2.1)*0.5+Math.sin(frame*1.31+j*5.3)*0.5,fl=ph<-0.8?0.25:0.72+0.28*ph;   // flicker, with drop-outs
+    const R=(16+10*I)*u*(0.85+0.15*fl),q=P[j];X.globalAlpha=Math.min(1,I*1.1*fl)*alpha;X.drawImage(DFX_S.glow,q[0]-R,q[1]-R,R*2,R*2);
+    const c=R*0.34;X.globalAlpha=Math.min(1,I*1.4*fl)*alpha;X.drawImage(DFX_S.core,q[0]-c,q[1]-c,c*2,c*2);}
+  // electrical arcs: jagged, drawn fresh each tick they fire (flicker); a burst of sparks where each one lands
+  const arcs=Math.min(3,r.dfxArc||0);
+  if(arcs){r.dfxArc=0;X.lineCap='round';X.lineJoin='round';
+    for(let a=0;a<arcs;a++){const s=P[(dr()*n)|0],e2=dr()<0.5?P[(dr()*n)|0]:[s[0]+(dr()-0.5)*70*u,s[1]+(dr()-0.7)*60*u];
+      const pts=[s],seg=5+((dr()*3)|0),dx=e2[0]-s[0],dy=e2[1]-s[1],ln=Math.hypot(dx,dy)||1,nx=-dy/ln,ny=dx/ln;
+      for(let i=1;i<seg;i++){const t=i/seg,o=(dr()-0.5)*Math.min(26*u,ln*0.35);pts.push([s[0]+dx*t+nx*o,s[1]+dy*t+ny*o]);}pts.push(e2);
+      for(const w of [[3.6,'rgba(90,170,255,.32)'],[1.3,'rgba(236,248,255,.95)']]){X.globalAlpha=alpha*Math.min(1,0.4+I);X.strokeStyle=w[1];X.lineWidth=Math.max(1,w[0]*u*1.6);
+        X.beginPath();X.moveTo(pts[0][0],pts[0][1]);for(let i=1;i<pts.length;i++)X.lineTo(pts[i][0],pts[i][1]);X.stroke();}
+      const nb=3+((dr()*6*I)|0);for(let i=0;i<nb&&DFX_P.length<DFX_CAP;i++){const an=dr()*6.283,v=(0.6+dr()*2.4)*(0.6+u);
+        DFX_P.push({k:0,x:e2[0],y:e2[1],vx:Math.cos(an)*v,vy:Math.sin(an)*v-1.2,life:9+((dr()*10)|0),max:19,sz:(5+dr()*5)*Math.max(0.6,u)});}}}
+  // smoke from the back vents: HEAVY and GIANT only
+  if(big&&r.dfxS!==frame){r.dfxS=frame;if(dr()<I*0.55&&DFX_P.length<DFX_CAP){const v=dfxW(x,y,f.face,rot,kk,sy,b.ax,b.ay,b.vents[(dr()*2)|0]);
+    DFX_P.push({k:1,x:v[0],y:v[1],vx:-f.face*(0.2+dr()*0.5),vy:-(0.5+dr()*0.7)*(0.7+u*0.5),life:50+((dr()*30)|0),max:80,sz:(18+dr()*10)*Math.max(0.7,u),a:Math.min(0.85,0.3+I*0.6)*alpha});}}
+  X.restore();}
+function dfxTick(){for(const q of DFX_P){q.life--;q.x+=q.vx;q.y+=q.vy;if(q.k){q.vx*=0.985;q.vy*=0.99;q.sz*=1.012;}else{q.vy+=0.28;q.vx*=0.95;}}
+  for(let i=DFX_P.length-1;i>=0;i--)if(DFX_P[i].life<=0||DFX_P[i].y>GROUND+6)DFX_P.splice(i,1);}
+function dfxDrawP(){if(!DFX_P.length||!DFX_S)return;X.save();
+  for(const q of DFX_P)if(q.k){const a=clamp(q.life/q.max,0,1);X.globalAlpha=q.a*Math.min(1,a*1.6)*Math.min(1,(q.max-q.life)/6+0.2);X.drawImage(DFX_S.smoke,q.x-q.sz/2,q.y-q.sz/2,q.sz,q.sz);}
+  X.globalCompositeOperation='lighter';
+  for(const q of DFX_P)if(!q.k){const a=clamp(q.life/q.max,0,1),s=q.sz*(0.4+0.6*a);X.globalAlpha=Math.min(1,a*1.5);X.drawImage(DFX_S.spark,q.x-s/2,q.y-s/2,s,s);}
+  X.restore();}
+/*@downfx-end*/
 
 /* ---- projectiles + zones (render-only drawings of sim objects) ---- */
 function drawProjs(E){X.save();X.globalCompositeOperation='lighter';
@@ -684,32 +795,32 @@ function drawSelect(){drawStage('crawler',null);X.fillStyle='rgba(5,7,13,.62)';X
   const tw=96,th=86,gx=W/2-GRID_COLS*tw/2,gy=330;
   for(let i=0;i<ids.length;i++){const cx=gx+(i%GRID_COLS)*tw+(i>=GRID_COLS?tw/2:0),cy=gy+((i/GRID_COLS)|0)*th,id=ids[i],lk=locked(id),c=F.CHARS[id];
     X.fillStyle=lk?'#0b0e16':'#121826';X.fillRect(cx+2,cy+2,tw-4,th-4);
-    X.save();X.beginPath();X.rect(cx+2,cy+2,tw-4,th-4);X.clip();if(!lk)drawCell(id,'idle_0',cx+tw/2,cy+th-4,1,0.44*Math.min(1,150/c.hurt[1]),{});else txt('?',cx+tw/2,cy+56,'#2a3344',40,true,'center');X.restore();
-    txt(lk?'LOCKED':c.name,cx+tw/2,cy+th-6,lk?'#2a3344':'#9fb0bd',9,true,'center');
+    X.save();X.beginPath();X.rect(cx+2,cy+2,tw-4,th-4);X.clip();if(!lk)drawSized(id,'idle_0',cx+tw/2,cy+th-15,1,th-21,{});else txt('?',cx+tw/2,cy+56,'#2a3344',40,true,'center');X.restore();
+    txt(lk?'LOCKED':c.name,cx+tw/2,cy+th-4,lk?'#2a3344':'#9fb0bd',9,true,'center');
     for(let s=0;s<2;s++){if(sel.cur[s]!==i)continue;if(!two&&s!==sel.who)continue;X.strokeStyle=s?'#ff5b6b':'#4b9bff';X.lineWidth=3;X.strokeRect(cx+2+s*3,cy+2+s*3,tw-4-s*6,th-4-s*6);txt(s?'P2':'P1',cx+(s?tw-8:8),cy+16,s?'#ff5b6b':'#4b9bff',11,true,s?'right':'left');}}
   // previews
   for(let s=0;s<2;s++){const id=sel.pick[s]||((two||s===sel.who||(s===1&&sel.who===1))?ids[sel.cur[s]]:null);if(!id||(!two&&s===1&&sel.who===0&&!sel.pick[1]))continue;if(locked(id))continue;
     const c=F.CHARS[id],x=s?W-170:170;const oid=sel.pick[1-s]||((two||1-s===sel.who)?ids[sel.cur[1-s]]:null),msk=SKIN_NONE[id]?[0,0]:mirrorSkins(s?oid:id,s?id:oid);
-    drawCell(id,(sel.pick[s]?'spec_4':'idle_'+(((frame/8)|0)%4)),x,300,s?-1:1,1.05,{skin:msk[s]});
+    drawSized(id,(sel.pick[s]?'spec_4':'idle_'+(((frame/8)|0)%4)),x,300,s?-1:1,252,{skin:msk[s]});   // the giant stands 252 px (feet 300, head clear of the title)
     if(oid===id&&!SKIN_NONE[id])txt(msk[s]?'ALT PAINT':'SHIPPED PAINT',x,330,'#ffb347',10,true,'center');
     txt(c.name,s?W-30:30,78,c.color,24,true,s?'right':'left');txt(c.pilot+' · '+c.style,s?W-30:30,98,'#9fb0bd',11,false,s?'right':'left');
     const stat=[['HULL',c.hp/1300],['POWER',c.dmgk/1.2],['SPEED',c.walk/3.6],['REACH',c.reach/1.25]];
     for(let k=0;k<4;k++){const yy=116+k*14,x0=s?W-30-160:30;txt(stat[k][0],s?W-30-166:30,yy+7,'#48505e',9,false,s?'right':'left');X.fillStyle='#1a1f2b';X.fillRect(s?x0:x0+48,yy,110,8);X.fillStyle=c.color;X.fillRect(s?x0:x0+48,yy,110*clamp(stat[k][1],0,1),8);}
     if(sel.pick[s])txt(two?'READY':'✓',s?W-30:30,186,'#4ade80',14,true,s?'right':'left');}
   if(sel.size)for(let s=0;s<2;s++){const T=sel.team[s];for(let k=0;k<(s===1&&mode==='raid'?1:sel.size);k++){const bx=s?W-30-(k+1)*44:30+k*44,by=200;X.fillStyle='rgba(0,0,0,.6)';X.fillRect(bx,by,40,40);X.strokeStyle=s?'#ff5b6b':'#4b9bff';X.strokeRect(bx+0.5,by+0.5,39,39);
-      if(T[k]){X.save();X.beginPath();X.rect(bx,by,40,40);X.clip();drawCell(T[k],'idle_0',bx+20,by+38,s?-1:1,0.2*Math.min(1,150/F.CHARS[T[k]].hurt[1])*(T[k]==='morningstar'?2:1),{});X.restore();}}}
+      if(T[k]){X.save();X.beginPath();X.rect(bx,by,40,40);X.clip();drawSized(T[k],'idle_0',bx+20,by+38,s?-1:1,34,{});X.restore();}}}
   if(sel.step===2){X.fillStyle='rgba(0,0,0,.8)';X.fillRect(W/2-240,200,480,96);const t=sel.stage<0?null:F.STAGES[sel.stage];
     txt('STAGE',W/2,226,'#9fb0bd',12,true,'center');txt('◀ '+(t?STAGE_INFO[t].name:'RANDOM')+' ▶',W/2,256,'#ffd24a',22,true,'center');txt(t?STAGE_INFO[t].sub:'pick for me',W/2,280,'#9fb0bd',11,false,'center');}
   txt(two?'P1: WASD + J pick · P2: ARROWS + NUMPAD 1 / ENTER pick · ESC back':'ARROWS/WASD move · ENTER/J pick · Q random · ESC back'+(mode==='versus'||mode==='training'?' · CPU '+DIFFS[diff]:''),W/2,H-8,'#48505e',11,false,'center');}
 function drawVS(){const r=F.LADDER[ARC.rung],foe=arcFoe(),a=F.CHARS[ARC.suit],b=F.CHARS[foe];drawStage(r.stage,null);X.fillStyle='rgba(5,7,13,.5)';X.fillRect(0,0,W,H);
   txt('DUEL '+(ARC.rung+1)+' / '+F.LADDER.length,W/2,60,'#9fb0bd',14,true,'center');txt(r.title,W/2,92,'#ff7a3a',26,true,'center');txt(r.sub,W/2,118,'#cfd6e0',13,false,'center');
-  drawCell(ARC.suit,'idle_'+(((frame/8)|0)%4),250,GROUND-10,1,1.15,{});drawCell(foe,'idle_'+(((frame/8)|0)%4),W-250,GROUND-10,-1,1.15,{});
+  drawSized(ARC.suit,'idle_'+(((frame/8)|0)%4),250,GROUND-10,1,340,{});drawSized(foe,'idle_'+(((frame/8)|0)%4),W-250,GROUND-10,-1,340,{});   // suits stay ~their old size; the giant fits
   txt(a.name,250,GROUND+30,a.color,20,true,'center');txt(b.name,W-250,GROUND+30,b.color,20,true,'center');txt('VS',W/2,300,'#fff',54,true,'center');
   if(b.call)txt('"'+b.call+'"',W-250,GROUND+50,'#9fb0bd',11,false,'center');
   if(endT>40&&(frame>>4)%2)txt('PRESS START',W/2,H-24,'#ffd24a',16,true,'center');}
 function drawResults(){const E=M.E,w=M.winner,wf=w>=0?E.f[w]:null;drawStage(cfg.stage,E);X.fillStyle='rgba(5,7,13,.66)';X.fillRect(0,0,W,H);
   const who=w<0?'DRAW':(cfg.cpu[w]?'CPU':'P'+(w+1))+' WINS';txt(who,W/2,80,w<0?'#cfd6e0':'#ffd24a',40,true,'center');
-  if(wf){drawCell(wf.id,'spec_4',W/2-170,GROUND-30,1,1.2,{});txt(wf.c.name,W/2+40,200,wf.c.color,28,true,'left');txt(wf.c.pilot,W/2+40,222,'#9fb0bd',13,false,'left');txt('"'+wf.c.call+'"',W/2+40,256,'#cfd6e0',15,true,'left');}
+  if(wf){drawSized(wf.id,'spec_4',W/2-170,GROUND-30,1,360,{});txt(wf.c.name,W/2+40,200,wf.c.color,28,true,'left');txt(wf.c.pilot,W/2+40,222,'#9fb0bd',13,false,'left');txt('"'+wf.c.call+'"',W/2+40,256,'#cfd6e0',15,true,'left');}
   txt('ROUNDS '+M.wins[0]+' – '+M.wins[1],W/2+40,290,'#9fb0bd',13,false,'left');
   if(M.oblit&&wf)txt('OBLITERATION — '+wf.c.oblit.name,W/2+40,160,'#ff5a1a',15,true,'left');
   const st=M.history.reduce((a,h)=>{for(let s=0;s<2;s++){a.c[s]=Math.max(a.c[s],h.stats.bestCombo[s]);a.sp[s]+=h.stats.specials[s];a.su[s]+=h.stats.supers[s];}return a;},{c:[0,0],sp:[0,0],su:[0,0]});
@@ -868,6 +979,7 @@ function drawFight(){const E=M.E;
   // the giant draws first (it's the backdrop of the duel); then whoever isn't attacking; a climber rides on top
   const order=E.f.slice().sort((a,b)=>(a.mountT>0?2:0)-(b.mountT>0?2:0)+(F.isGiant(b)?1:0)-(F.isGiant(a)?1:0)+((a.move?1:0)-(b.move?1:0))*0.5);for(const f of order)drawSuit(f,E);
   if(E.assists)for(const a of E.assists)drawSuit(a,E);
+  if(DOWNFX)dfxDrawP();
   drawProjs(E);drawOblitWorld(E);drawFX();
   if(cfg.mode==='training'&&TR.hit)drawBoxes(E);
   X.restore();

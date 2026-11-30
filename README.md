@@ -4,7 +4,7 @@
 
 A 1v1 mech fighting game on a 2D plane. Best of three rounds, with chains, target combos, launchers, motion
 specials and one super per suit. Every suit is its own 3D-rendered model, and the fight itself plays flat, the
-way Gundam Battle Assault and Street Fighter do.
+way classic 2D versus fighters do.
 
 **Status:** a working build, not finished. Every suit is fully playable. The fighter-specific drawings (crouch,
 air attacks, throws, a separate drawing for each special) are still to come, and the balance is first-pass.

@@ -133,7 +133,7 @@
     const g = c.getContext('2d'); g.drawImage(im, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = col;
     g.fillRect(0, 0, c.width, c.height); M.tint[k] = c; return c;
   }
-  const ACC = { sandtrap: '#e8c878', backdraft: '#ffd24a', namor: '#7fd0ff', foxeylady: '#7fd0ff', holyroller: '#3affe0', poison: '#9bff5b', solitaire: '#7fd0ff', morningstar: '#b14bff' };
+  const ACC = { sandtrap: '#e8c878', backdraft: '#ffd24a', funadama: '#7fd0ff', foxeylady: '#7fd0ff', holyroller: '#3affe0', poison: '#9bff5b', solitaire: '#7fd0ff', morningstar: '#b14bff' };
   M.overlay = function (X, f) {
     if (!M.ready || !(M.wire > 0)) return;
     const mem = M.prev.get(f), r = (mem && mem.r) || resolve(f), a = M.atlas[r.sid]; if (!a) return;

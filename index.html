@@ -29,19 +29,58 @@
 <script>/* ?classic = the pre-1117 duel (frozen engine, fixed camera, old kits) until Joe signs off on the redesign */
 document.write('<script src="lib/'+(/[?&]classic\b/.test(location.search)?'fight-classic':'fight')+'.js?v=2"><\/script>');</script>
 <script src="lib/fafatlas.js?v=1"></script>
+<script src="lib/fx2d.js?v=1"></script>
 <script>
 'use strict';
 /* ============================ CORE ============================ */
 const C=document.getElementById('c'),X=C.getContext('2d');
-const W=960,H=540,F=FAFFight,GROUND=F.GROUND,MODERN=new URLSearchParams(location.search).get('ctl')==='modern'||/\bfaf-league\b/.test(window.name||'');   // Joe 1130: button-first controls (test switch)
-if(F.setLenient)F.setLenient(!new URLSearchParams(location.search).has("strict"));   // Joe 1130: lenient motions (diagonal optional); ?strict = the old reading
+const W=960,H=540,F=FAFFight,GROUND=F.GROUND,MODERN=new URLSearchParams(location.search).get('ctl')==='modern'||/\bfaf-league\b/.test(window.name||''),ENH=new URLSearchParams(location.search).has('enh')?Math.max(0,Math.min(100,+new URLSearchParams(location.search).get('enh')||0)):25;   // Joe 1130: button-first controls (test switch) · the enhancer costs 25 meter, a quarter of the SUPER bar (Joe 1130, ORDER 161B); ?enh=0 / ?enh=50 = test overrides
+const LENREAD=new URLSearchParams(location.search).has("strict")?false:new URLSearchParams(location.search).get("lenient")==="tight"?"tight":true,LENHUMAN=new URLSearchParams(location.search).get("lenside")==="human";   // ORDER 152 candidate: ?lenside=human = the lenient reading for the human sides only (the CPU stays strict)
+if(F.setLenient)F.setLenient(new URLSearchParams(location.search).has("strict")?false:new URLSearchParams(location.search).get("lenient")==="tight"?"tight":true);   // Joe 1130: lenient motions (diagonal optional); ?strict = the old reading · ?lenient=tight = a walk is not a motion (ORDER 152 candidate)
 const CLASSIC=!F.isGiant;   // the frozen pre-1117 engine: shim the scale helpers the renderer asks for
 if(CLASSIC){F.isGiant=()=>false;F.heightOf=f=>f.c.hurt[1]*(f.bigT>0?2:1);F.benchNext=()=>-1;}
 function fit(){const s=Math.min(innerWidth/W,innerHeight/H);C.style.width=((W*s)|0)+'px';C.style.height=((H*s)|0)+'px';}
 addEventListener('resize',fit);fit();
 const QS=new URLSearchParams(location.search||'');
-const KD_NEW=QS.get('kd')!=='old';   // 1130 Joe: "push the initial renders ... better than previous" -> the new knockdowns are the DEFAULT; ?kd=old = the old falls     // 1130-162 §3: the new knockdowns by size (kneel / sit-down / collapse) on page 0's down_0..2; default = the old falls, kept as down_kd0_0..2 on page 4
-const DOWNFX=QS.get('downfx')==='1';   // 1130-162: render-only damage FX on hurt / knocked-down suits (joint light, arcs, sparks, vent smoke); default OFF
+// 1202 THE BLACKSITE (FAF's jailbreak cab, HYSCORE): ?blacksite / #blacksite / window.name 'faf-blacksite' = the full game open:
+// every suit + every Great One (implies ?unlock: session only, nothing saved), every stage in select incl. the TRANQUILITY
+// PARK test stage and its DAY / NIGHT looks, the alternate stage plates, and ALT PAINT on any pick (hold the alt input).
+// Menus + render only: the sim never reads it (the stage and the paint never reach lib/fight.js).
+const BLACKSITE=QS.has('blacksite')||/(^#|[#&])blacksite\b/.test(location.hash||'')||/\bfaf-blacksite\b/.test(window.name||'');
+const KD_NEW=QS.get('kd')!=='old';   // 1130 Joe: "push the initial renders ... better than previous" -> the new knockdowns are the DEFAULT; ?kd=old = the old falls
+{const av=QS.get('anvil');if((av==='old'||av==='173'||av==='177')&&F.setAnvil)F.setAnvil(av);}   // 182: ?anvil=177 = the build before ...AND ANOTHER ONE · 177: ?anvil=173 = the 173 build (FINAL VERSE)   // 1130-173: ANVIL CHORUS carries the PICK (throw + ground pound) by default; ?anvil=old = the IRON CHORUS / SIEGE SHELL build for comparison
+const DOWNFX=QS.get('downfx')==='1';
+const FX2=QS.get('fx')!=='old'&&!!window.FX2D,FXSHEET=QS.get('fxsheet')==='1'&&!!window.FX2D;   // 1202 Joe: "better fire effects": the hand-drawn cel FX (lib/fx2d.js, baked once) by default; ?fx=old = the old circles + gradients · ?fxsheet=1 = every baked set on one screen   // 1130-162: render-only damage FX on hurt / knocked-down suits (joint light, arcs, sparks, vent smoke); default OFF
+// 1203 Joe: THE STANCE LAYER, part 1: the glow pass BREATHES in neutral (stand/walk/crouch/block) on each suit's own curve, and
+// swells on a wind-up (the move's startup). Render only: one multiplier on the existing glow draw, no new draws, no particles.
+// ?stance=old = the steady glow. Curves: [period frames, low, high, shape]; the two sides run out of phase.
+const STANCE=QS.get('stance')!=='old',STANCE_NEUTRAL={stand:1,walk:1,walkb:1,crouch:1,block:1};
+const STANCE_GLOW={sandtrap:[150,.62,.92,'sine'],backdraft:[0,.66,.94,'flicker'],holyroller:[180,.6,.92,'sine'],foxeylady:[120,.62,.94,'sine'],
+  poison:[96,.58,.94,'carrier'],solitaire:[210,.64,.9,'sine'],funadama:[160,.6,.92,'sine'],angie:[130,.7,.95,'sine'],deadletter:[110,.56,.96,'carrier'],
+  widow:[0,.64,.94,'flicker'],undertow:[230,.6,.9,'sine'],morningstar:[140,.6,.95,'beat'],_:[160,.62,.92,'sine']};
+// 1203-220 THE STANCE LAYER part 2: one small baked TELL per suit (a glint, a pilot light, a drip), in neutral only, at the
+// drawing's tell anchor; skipped where the anchor is hidden (vis 0). One drawImage per fighter. ?stance=old = none.
+const TELLS=window.FAF_TELLS||{};
+function drawTell(f,name,x,y,k,alpha,frame){
+  if(!STANCE||f.move||!STANCE_NEUTRAL[f.state])return;
+  const L=LOOK[f.id]||LOOK.sandtrap,T=TELLS[L.sid],A=FAF_ATLAS[L.sid];if(!T||!A)return;
+  const an=T.anchors[cellName(A,name)];if(!an||!an[2])return;
+  const im=img('atlas/tells/'+L.sid+'_tell_1x');if(!im._ok)return;
+  const t=(frame+f.side*53)%T.period,i=Math.floor(t/T.hold);if(i>=T.frames)return;   // the drawings play once (frames x hold), then the tell RESTS
+  const s=k*sk(f.id),w=T.size[0],h=T.size[1],cn=cellName(A,name),rot=T.rot&&T.rot[cn];
+  X.save();X.translate(x,y);X.scale(f.face,1);X.scale(s,s);X.translate(an[0]-A.anchor[0],an[1]-A.anchor[1]);if(rot)X.rotate(rot*Math.PI/180);
+  X.globalAlpha=alpha;X.imageSmoothingEnabled=true;X.drawImage(im,i*w,0,w,h,-T.origin[0],-T.origin[1],w,h);X.restore();}
+function stanceK(f,frame){
+  if(!STANCE||f.id==='anvil')return 1;   // ANVIL's glow pass is his eye: it keeps its own flicker/ember
+  const m=f.move;
+  if(m&&f.sf<=m.su)return 1+0.18*Math.min(1,f.sf/Math.max(1,m.su));   // WIND-UP: the lines swell to full as the move charges
+  if(m||!STANCE_NEUTRAL[f.state])return 1;
+  const c=STANCE_GLOW[f.id]||STANCE_GLOW._,t=frame+f.side*53;let u;
+  if(c[3]==='flicker'){const h=Math.sin((t>>3)*12.9898)*43758.5453,q=h-Math.floor(h);u=q<0.14?0.15:0.75+0.25*Math.sin(t*0.05);}   // a pilot light: steady, with a short dip now and then (slow, never a strobe)
+  else if(c[3]==='beat'){const ph=(t%c[0])/c[0];u=Math.max(Math.exp(-Math.pow((ph-0.1)/0.05,2)),0.7*Math.exp(-Math.pow((ph-0.3)/0.06,2)));}   // a heartbeat: lub-dub, then rest
+  else if(c[3]==='carrier'){u=0.5+0.38*Math.sin(t*2*Math.PI/c[0])+0.12*Math.sin(t*0.9);}   // a carrier wave with a fast ripple on it
+  else u=0.5+0.5*Math.sin(t*2*Math.PI/c[0]);
+  return c[1]+(c[2]-c[1])*Math.max(0,Math.min(1,u));}
 const FONT=(px,b)=>(b?'bold ':'')+px+'px "Courier New",monospace';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 let frame=0;
@@ -58,9 +97,11 @@ function img(rel){let im=IMGS[rel];if(im)return im;im=IMGS[rel]=new Image();im._
 const sheet=(sid,pass,pg)=>img('atlas/'+sid+'_'+pass+'_1x'+(pg?'_p'+(pg+1):''));
 // 1117: the zoom camera draws the fighters from the 2x colour atlas, requested only for suits that are actually fighting
 const LITE=QS.has('lite')||(navigator.deviceMemory&&navigator.deviceMemory<4);
+if(FX2||FXSHEET){FX2D.bake();FX2D.pool.cap=LITE?32:64;}   // 1202: every FX drawing baked here, once
 const sheet2=(sid,pg)=>(!LITE&&FAF_ATLAS[sid]&&FAF_ATLAS[sid].r2)?img('atlas/'+sid+'_color_2x'+(pg?'_p'+(pg+1):'')):null;
 // 1119: opt-in alternate atlases (ANGIE 1119 clip-fixed rebuild = ?angie=1119) load only when picked
-const ALT_SID={angie1119_bk:QS.get('angie')==='1119'};
+const ALT_SID={angie1119_bk:QS.get('angie')==='1119',anvil_old:QS.get('anvil')==='old'};   // 1201 FIX: ?anvil=old = the old ANVIL's own faf52 art (anvil_old_*)
+for(const sid in FAF_ATLAS)if(sid.indexOf('tears_')===0)ALT_SID[sid]=BLACKSITE;   // 1203: the TEARS DLC preview atlases load only in BLACKSITE
 for(const sid in FAF_ATLAS){if(sid in ALT_SID&&!ALT_SID[sid])continue;sheet(sid,'color');sheet(sid,'glow');}
 // the extra pages (FRAMES-52 drawings) load for the suits actually fighting, at the fight's start
 function preloadPages(id){const L=LOOK[id];const A=L&&FAF_ATLAS[L.sid];if(!A)return;const pg=new Set();for(const n in A.frames)if(A.frames[n][2])pg.add(A.frames[n][2]);
@@ -70,9 +111,18 @@ const STAGE_INFO={
   newqom:{name:'NEW QOM',sub:'the spaceport outside the Imamate’s dome',sky:['#0a1428','#16305a'],acc:'#7fd0ff'},
   underhive:{name:'MARS UNDERHIVE',sub:'blue-collar depths',sky:['#0a0610','#1a0a1c'],acc:'#ff5bc8'},
   crawler:{name:'THE LUNAR CRAWLER',sub:'the squad’s mobile fortress',sky:['#05070d','#141a2a'],acc:'#9fb0bd'},
-  ishtar:{name:'ISHTAR · VENUS',sub:'sulfur fog · the rebuild',sky:['#3a2e08','#6a5410'],acc:'#ffd24a'}};
+  ishtar:{name:'ISHTAR · VENUS',sub:'the Atmodome · the cannon lines',sky:['#3a1424','#a85a74'],acc:'#ff8fb8'},   // 1130: pink (Joe: "pink for Ishtar")
+  // 1130 TEST STAGE (PC order 155): deep link ?mode=versus&stage=tranquility only; NOT in select / arcade (F.STAGES) until Joe says
+  // states:1 (1130-166) = the stage has damage-state plates (<layer>_s1/_s2/_s3) that change round by round (STAGE STATES below)
+  tranquility:{name:'TRANQUILITY PARK',sub:'the lake in the middle of the city',sky:['#05070f','#2a1a10'],acc:'#ffb070',states:1},
+  // 1202 TEARS OF PHOBOS (the DLC, PC 195): BLACKSITE picks only, for Joe's look; NOT in select / arcade (F.STAGES) until Joe says.
+  // env_bk/tears_<stage>/ is assembled from the PC's tears_<stage>_s1..s3 folders (s1 at round 1, then the states by round)
+  tears_phobos:{name:'PHOBOS DROP',sub:'the drop zone under the red planet',sky:['#050306','#2a120a'],acc:'#ff8a4a',states:1},
+  tears_line:{name:'THE LINE AT OLYMPUS MONS',sub:'the cliff and the armour below it',sky:['#3a1a0a','#c0703a'],acc:'#ffb070',states:1},
+  tears_palace:{name:'THE CLIFF PALACE',sub:'the keep at dusk',sky:['#1a0e18','#8a4a3a'],acc:'#ffc080',states:1}};
 // 1119: NEW QOM = the 1118 Atmodome + Air Command hangar plates (env_bk/newqom1118) by default; ?qom=1117 = the old in-the-wall plates
-const PLATE_DIR={newqom:QS.get('qom')==='1117'?'newqom':'newqom1118'};
+const PLATE_DIR={newqom:QS.get('qom')==='1117'?'newqom':QS.get('qom')==='1118'?'newqom1118':'newqom_aircmd',ishtar:QS.get('ven')==='old'?'ishtar':'ishtar_lines',crawler:QS.get('crawl')==='1202'?'crawler1202':'crawler'};   // 1130 Joe: "ishtar looks great" -> ISHTAR LINES (PC 157, pink) IS Ishtar; ?ven=old = the sulfur plate   // 1202: ?crawl=1202 = THE LUNAR CRAWLER at true scale (PC 194, env_bk/crawler1202) for Joe's look   // 1130 Joe: AIR COMMAND (PC 156, the dome wall brought close) IS New Qom; ?qom=1118 / ?qom=1117 = the older plates
+const PLATE_DIR0=Object.assign({},PLATE_DIR);   // 1202 BLACKSITE: a stage pick may set an alternate plate folder per fight; this is the default set
 const plate1=(t,L)=>img('env_bk/'+(PLATE_DIR[t]||t)+'/1x/'+L);
 // 1130 WORLD SCALE (render-only). The stage plates were shot (3D PIPELINE bk_env.py: camera 66 m from the fight line, eye
 // 8 m, 30 mm lens on a 36 mm sensor, 1056 px wide) at 1056*30/36/66 = 13.33 px per metre at the fight line, for a 10 m suit.
@@ -83,12 +133,130 @@ const plate1=(t,L)=>img('env_bk/'+(PLATE_DIR[t]||t)+'/1x/'+L);
 // PLATE_K (1 = already matched). Plates of the stage on screen come from the 2x masters when they exist (sharp at zoom).
 const PLATE_K0=(()=>{const k=F.CHARS.sandtrap.hurt[1]*1.12/12/(1056*30/36/66);return k>1&&k<1.6?k:1;})(),PLATE_K={};
 const PLATE2={key:'',L:{}};
-function plate(t,L){const d=PLATE_DIR[t]||t,im1=plate1(t,L);if(LITE)return im1;
-  if(PLATE2.key!==d){PLATE2.key=d;PLATE2.L={};}   // only the current stage's 2x set is held (perf budget)
-  let im=PLATE2.L[L];if(!im){im=PLATE2.L[L]=new Image();im._ok=false;let i=0;const next=()=>{if(i>=BASES.length){im._bad=true;return;}const b=BASES[i++];im.src=b[0]+'env_bk/'+d+'/'+L+'.'+b[1];};
+// dir (1130-166): a state plate may come from another folder (?states=dev); the 2x cache is per stage, keyed folder/layer
+function plate(t,L,dir){const d=dir||PLATE_DIR[t]||t,im1=dir?img('env_bk/'+d+'/1x/'+L):plate1(t,L);if(LITE)return im1;
+  if(PLATE2.key!==t){PLATE2.key=t;PLATE2.L={};}   // only the current stage's 2x set is held (perf budget)
+  const k=d+'/'+L;let im=PLATE2.L[k];if(!im){im=PLATE2.L[k]=new Image();im._ok=false;let i=0;const next=()=>{if(i>=BASES.length){im._bad=true;return;}const b=BASES[i++];im.src=b[0]+'env_bk/'+d+'/'+L+'.'+b[1];};
     im.onload=()=>{im._ok=true;};im.onerror=next;next();}
   return im._ok?im:im1;}
 for(const t in STAGE_INFO)for(const L of ['far','mid','near'])plate1(t,L);
+
+/* ---- STAGE STATES (1130-166, render-only; the sim never reads any of this) ----
+   A stage flagged states:1 may carry damage-state plates beside its plain ones: env_bk/<stage>/1x/<layer>_s1|_s2|_s3.png
+   (+ the 2x masters env_bk/<stage>/<layer>_sN.png through plate()'s 2x path). Layers checked: mid and near (far is shared).
+   State 1 = round 1 · 2 = round 2 · 3 = round 3 on, and any round that must end the match (both sides on match point,
+   e.g. round 2 after a drawn round 1). TAG / RAID: each KO'd teammate counts as a round; the last stand is state 3.
+   A missing state plate falls back to the next lower state, then to the plain layer, so a stage without them is unchanged.
+   The swap happens only in the round-start banner (or a TAG "IN!" banner): a ~0.6 s crossfade plus a one-shot smoke and
+   ember burst over the region that changed; ?lite = a hard cut. Test doors: ?states=dev reads env_bk/<stage>_dev/ (the
+   dev-only tinted test plates, never shipped) · ?stmp=1 = any match point jumps to state 3 · in TRAINING with ?dev on a
+   local page (file:, localhost, 127.0.0.1, *.local), keys 1 / 2 / 3 set the state.
+   1130-170: in state 3 the far layer also carries env_bk/<stage>/1x/far_s3_flashes.png (+ its 2x master): the distant beam
+   flashes, drawn additive over far as a slow pulse on an irregular 2-4 s cycle (never a strobe), from their own seeded numbers.
+   ?lite = static at a low alpha. They switch on/off with the plates, inside the banner; no file = nothing drawn. */
+/*@stage-state*/
+// the state (1..3) for a context {round, wins, firstTo, team, kos, lastStand, force, mp}
+function stageState(o){if(o.force>=1&&o.force<=3)return o.force|0;
+  if(o.team)return o.lastStand&&o.kos>0?3:Math.min(3,1+(o.kos|0));
+  const r=o.round|0;if(r>=3)return 3;if(r<=1)return 1;
+  const ft=o.firstTo||2,w=o.wins||[0,0],mp0=w[0]+1>=ft,mp1=w[1]+1>=ft;
+  return (mp0&&mp1)||(o.mp&&(mp0||mp1))?3:2;}
+// the file a layer draws for state n: <L>_sn, else the next lower state that exists, else the plain layer
+function stateFile(L,n,has){for(let k=Math.min(3,n|0);k>=1;k--)if(has(L+'_s'+k))return L+'_s'+k;return L;}
+// the context, read from a match (F = the sim's API): TAG / RAID count every KO'd member on both teams
+function stageCtx(M,F,force,mp){const E=M&&M.E,o={round:M?M.round:1,wins:M?M.wins.slice():[0,0],firstTo:M?M.firstTo:2,team:!!(E&&E.team),kos:0,lastStand:false,force:force||0,mp:!!mp};
+  if(o.team){for(const T of E.team)for(const m of T.m)if(m.hp<=0)o.kos++;o.lastStand=F.benchNext(E,0)<0&&F.benchNext(E,1)<0;}
+  return o;}
+// 1130-170 the far flashes (165's far_s3_flashes): an additive overlay on the far layer, in state 3 only, and only when its file is there
+const FLASH_FILE='far_s3_flashes',FLASH_LO=0.06,FLASH_HI=0.9,FLASH_LITE=0.22;
+function flashOn(n,has){return n>=3&&!!has(FLASH_FILE);}
+// the pulse's own numbers: a small seeded generator (never Math.random, never the sim's)
+function flashRng(s){s=(s>>>0)||1;return ()=>{s=(s+0x6D2B79F5)>>>0;let z=s;z=Math.imul(z^(z>>>15),z|1);z^=z+Math.imul(z^(z>>>7),z|61);return ((z^(z>>>14))>>>0)/4294967296;};}
+// one cycle: 120..240 ticks (2-4 s, irregular), its peak 30-50% in, its height 0.55..1 of the range
+function flashCycle(R){return {t:0,P:120+((R()*121)|0),p:0.3+R()*0.2,A:0.55+R()*0.45};}
+// the alpha at a cycle's tick: a smooth swell and a slower fade (sin^2, flat at both ends, so cycles join without a step); ?lite = static low
+function flashAlpha(c,lite){if(lite)return FLASH_LITE;const k=Math.min(1,c.t/c.P),u=k<c.p?0.5*k/c.p:0.5+0.5*(k-c.p)/(1-c.p),s=Math.sin(Math.PI*u);
+  return FLASH_LO+(FLASH_HI-FLASH_LO)*c.A*s*s;}
+// one tick on; a finished cycle rolls the next
+function flashStep(c,R){return ++c.t>=c.P?flashCycle(R):c;}
+// 1201 Joe: "build both tranquility looks, the 'normal day' and then the night one where its more damaged": the story order
+// is round 1 = DAY (env_bk/<stage>_day/), then NIGHT (the damage states). tod 'day' / 'night' (?tod=) = one look all match.
+function lookOf(n,tod){return tod==='day'?'day':tod==='night'?'night':((n|0)<=1?'day':'night');}
+/*@stage-state-end*/
+const DEVLOCAL=QS.has('dev')&&(location.protocol==='file:'||/^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0|)$/.test(location.hostname)||/\.local$/i.test(location.hostname));
+const ST_LAYERS=['far','mid','near'],ST_XF=36,ST_CAP=LITE?20:40,ST_MP=QS.get('stmp')!=='0';   // Joe 1130: YES, any match point (e.g. 2-0) jumps to state 3; ?stmp=0 = the old order
+const ST={on:false,stage:'',n:1,force:0,shown:{},xf:null,win:0,P:[],cv:null,reg:{},fx:false,fxAge:0,fr:null,fc:null,k:0};
+const stDir=t=>QS.get('states')==='dev'?t+'_dev':(PLATE_DIR[t]||t);
+const stIm1=(t,file)=>img('env_bk/'+(/_s\d$/.test(file)?stDir(t):(PLATE_DIR[t]||t))+'/1x/'+file);
+const stIm=(t,file)=>/_s\d$/.test(file)?plate(t,file,stDir(t)):plate(t,file);
+// 1201 day/night: a shown plate is a key 'dir/file'; the DAY look lives in env_bk/<stage>_day/ (far/mid/near, + optional _sN)
+// 1202 Joe picked the day look v2 (184b: rib bands + hard sun): the day layers read <L>_v2 when the stage has them; ?day=v1 = the first day plates
+const DAY_V=QS.get('day')==='v1'?'':'_v2',dayL=(t,L)=>DAY_V&&kIm1(stDay(t)+'/'+L+DAY_V)._bad!==true&&t==='tranquility'?L+DAY_V:L;
+const ST_TOD0=QS.get('tod');let ST_TOD=ST_TOD0;   // 1202 BLACKSITE: a stage pick may set the look per fight (cfg.tod)
+const stDay=t=>t+'_day',stDef=(t,L)=>(PLATE_DIR[t]||t)+'/'+L;
+const kIm1=k=>img('env_bk/'+k.replace(/\/([^/]*)$/,'/1x/$1'));
+const kIm=(t,k)=>{const i=k.lastIndexOf('/');return plate(t,k.slice(i+1),k.slice(0,i));};
+// 1201 (PC 186 race): a day plate still LOADING counts as day (it lands silently in the banner window); only a day plate that FAILED (_bad) falls back to night
+function stKey(t,L0,n){if(lookOf(n,ST_TOD)==='day'){const L=dayL(t,L0),d=stDay(t),has=f=>kIm1(d+'/'+f)._ok,want=kIm1(d+'/'+L);if(want._ok||!want._bad)return d+'/'+(want._ok?stateFile(L,n,has):L);}
+  const L=L0,f=stateFile(L,n,f=>stIm1(t,f)._ok);return (/_s\d$/.test(f)?stDir(t):(PLATE_DIR[t]||t))+'/'+f;}
+const stLook=()=>ST.shown.far&&ST.shown.far.startsWith(stDay(ST.stage)+'/')?'day':'night';
+function stReset(c){ST.stage=c.stage;ST.on=!!(STAGE_INFO[c.stage]&&STAGE_INFO[c.stage].states);ST.n=1;ST.force=0;ST.shown={};ST.xf=null;ST.P.length=0;
+  ST.win=c.mode==='training'?240:0;ST.fx=false;ST.fxAge=0;ST.fr=flashRng(170+(++ST.k)*7919);ST.fc=flashCycle(ST.fr);   // 170: the flashes' own numbers
+  if(!ST.on)return;for(const L of ST_LAYERS)for(let n=1;n<=3;n++)stIm1(c.stage,L+'_s'+n);stIm1(c.stage,FLASH_FILE);
+  if(ST_TOD!=='night')for(const L of ST_LAYERS){kIm1(stDay(c.stage)+'/'+dayL(c.stage,L));kIm1(stDay(c.stage)+'/'+L+'_s1');}}   // 1201: the day look
+// a swap window opens on a round / IN! banner (win = frames it stays open); the state is decided once, the plates may land inside it
+function stTrigger(win){if(!ST.on||!M)return;ST.n=stageState(stageCtx(M,F,ST.force,ST_MP));ST.win=win;stEval();}
+function stEval(){stFx();if(ST.xf)return;const t=ST.stage,to={},ch=[];
+  for(const L of ST_LAYERS){to[L]=stKey(t,L,ST.n);if(to[L]!==(ST.shown[L]||stDef(t,L)))ch.push(L);}
+  if(!ch.length)return;
+  // the opening (nothing shown yet: plain -> day or s1) or a plate not on screen yet = a silent cut; anything else is a visible change
+  const silent=ch.every(L=>!ST.shown[L]||!kIm1(ST.shown[L])._ok);
+  const from=Object.assign({},ST.shown);for(const L of ST_LAYERS)ST.shown[L]=to[L];
+  if(silent)return;
+  if(!LITE)ST.xf={from,to,ch,t:0};
+  stBurst(t,from.mid||stDef(t,'mid'),to.mid||ST.shown.mid);}
+// 170: the far flashes switch only inside a swap window, like the plates (a file that lands after it waits for the next banner)
+function stFx(){const on=flashOn(ST.n,f=>stIm1(ST.stage,f)._ok)&&lookOf(ST.n,ST_TOD)==='night';   // 1201: no beam flashes over the day look
+  if(on!==ST.fx){ST.fx=on;ST.fxAge=0;ST.fc=flashCycle(ST.fr);}}
+// drawn right after the far plate, in its space: additive ('lighter'), the slow pulse (?lite: static low), faded in over the swap
+function stDrawFx(t,pk){if(!ST.fx||(GS!=='fight'&&GS!=='results'))return;const im=stIm(t,FLASH_FILE);if(!im._ok)return;
+  const a=flashAlpha(ST.fc,LITE)*(LITE?1:Math.min(1,ST.fxAge/ST_XF));if(a<=0)return;
+  X.globalCompositeOperation='lighter';X.globalAlpha=a;X.drawImage(im,480-528*pk,GROUND-GROUND*pk,1056*pk,540*pk);X.globalCompositeOperation='source-over';X.globalAlpha=1;}
+function stTick(){if(!ST.on)return;if(ST.win>0){ST.win--;stEval();}if(ST.xf&&++ST.xf.t>=ST_XF)ST.xf=null;
+  if(ST.fx){ST.fxAge++;if(!LITE)ST.fc=flashStep(ST.fc,ST.fr);}
+  for(const p of ST.P){p.life--;p.x+=p.vx;p.y+=p.vy;if(p.ember){p.vy-=0.015;p.vx+=(Math.random()-0.5)*0.08;}else{p.r+=p.gr;p.vx*=0.99;}}
+  for(let i=ST.P.length-1;i>=0;i--)if(ST.P[i].life<=0)ST.P.splice(i,1);}
+// the changed region of the mid plate (1x plate px): the 10-90% box of the changed cells (> max(60, a quarter of the biggest change)) in a 1/8 diff of the two plates; a page that can't read pixels (file://) uses the plate's middle band
+function stRegion(t,a,b){const key=a+'>'+b;if(ST.reg[key])return ST.reg[key];let r={x0:300,x1:760,y0:120,y1:330};
+  try{const A=kIm1(a),B=kIm1(b),w=132,h=68,c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d');
+    g.drawImage(A,0,0,w,h);const da=g.getImageData(0,0,w,h).data;g.clearRect(0,0,w,h);g.drawImage(B,0,0,w,h);const db=g.getImageData(0,0,w,h).data;
+    const D=new Float32Array(w*h);let mx=0;for(let j=0;j<w*h;j++){const i=j*4;D[j]=Math.abs(da[i]-db[i])+Math.abs(da[i+1]-db[i+1])+Math.abs(da[i+2]-db[i+2])+Math.abs(da[i+3]-db[i+3]);if(D[j]>mx)mx=D[j];}
+    const th=Math.max(60,mx*0.25),xs=[],ys=[];for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(D[y*w+x]>th){xs.push(x);ys.push(y);}
+    if(xs.length>8){const q=(v,f)=>{v.sort((m,n)=>m-n);return v[Math.min(v.length-1,(v.length*f)|0)];};r={x0:q(xs,0.1)*8,x1:(q(xs,0.9)+1)*8,y0:q(ys,0.1)*8,y1:(q(ys,0.9)+1)*8};}}catch(e){}
+  return ST.reg[key]=r;}
+// the one-shot smoke puff + ember burst (capped: ST_CAP particles alive, ever)
+function stBurst(t,a,b){const r=stRegion(t,a,b),room=ST_CAP-ST.P.length;if(room<=0)return;const ns=Math.min(room>>1,LITE?8:16),ne=Math.min(room-ns,LITE?12:24);
+  const at=()=>[r.x0+Math.random()*(r.x1-r.x0),r.y0+(0.35+Math.random()*0.65)*(r.y1-r.y0)];
+  for(let i=0;i<ns;i++){const [x,y]=at();ST.P.push({x,y,vx:(Math.random()-0.5)*0.4,vy:-0.25-Math.random()*0.35,r:10+Math.random()*14,gr:0.35+Math.random()*0.3,life:70+(Math.random()*40|0),max:110,col:Math.random()<0.5?'118,100,90':'156,122,96'});}
+  for(let i=0;i<ne;i++){const [x,y]=at();ST.P.push({ember:1,x,y,vx:(Math.random()-0.5)*1.6,vy:-0.6-Math.random()*1.4,r:1+Math.random()*1.6,life:40+(Math.random()*50|0),max:90,col:Math.random()<0.6?'255,150,60':'255,210,120'});}}
+function stDrawP(pk){if(!ST.P.length)return;X.save();X.translate(480-528*pk,GROUND-GROUND*pk);X.scale(pk,pk);
+  for(const p of ST.P){const a=clamp(p.life/p.max,0,1);
+    if(p.ember){X.globalCompositeOperation='lighter';X.globalAlpha=a*(0.6+0.4*Math.random());X.fillStyle='rgb('+p.col+')';X.fillRect(p.x-p.r,p.y-p.r,p.r*2,p.r*2);}
+    else if(FX2){X.globalCompositeOperation='source-over';const i=Math.min(7,((1-a)*8)|0);FX2D.draw(X,'SMOKE',i,p.x,p.y,p.r/16,0,p.vx<0,Math.min(1,a*3));}   // 1202: the baked cel puff, played over the particle's life
+    else{X.globalCompositeOperation='source-over';const g=X.createRadialGradient(p.x,p.y,0,p.x,p.y,p.r);g.addColorStop(0,'rgba('+p.col+','+(0.55*a)+')');g.addColorStop(1,'rgba('+p.col+',0)');X.globalAlpha=1;X.fillStyle=g;X.beginPath();X.arc(p.x,p.y,p.r,0,7);X.fill();}}
+  X.restore();}
+// the crossfade: a linear mix of the two plates (premultiplied: old x (1-k) + new x k, 'lighter'), so alpha edges never dip
+function stBlend(a,b,k){const w=b.naturalWidth||b.width,h=b.naturalHeight||b.height;let c=ST.cv;if(!c)c=ST.cv=document.createElement('canvas');if(c.width!==w||c.height!==h){c.width=w;c.height=h;}
+  const g=c.getContext('2d');g.globalCompositeOperation='source-over';g.globalAlpha=1;g.clearRect(0,0,w,h);g.globalAlpha=1-k;g.drawImage(a,0,0,w,h);
+  g.globalCompositeOperation='lighter';g.globalAlpha=k;g.drawImage(b,0,0,w,h);g.globalCompositeOperation='source-over';g.globalAlpha=1;c._ok=true;return c;}
+// what drawStage draws for layer L of stage t (the plain plate unless a state plate is showing)
+function stLayer(t,L){
+  // 1201: the VS card already wears round 1's look, even before stReset (startFight runs after GS='vs', so ST may still hold the last match's stage)
+  if(GS!=='fight'&&GS!=='results'&&STAGE_INFO[t]&&STAGE_INFO[t].states&&ST_LAYERS.includes(L)){const im=kIm(t,(ST.stage===t&&ST.shown[L])||stKey(t,L,1));return im._ok?im:plate(t,L);}
+  if(!ST.on||ST.stage!==t||!ST_LAYERS.includes(L))return plate(t,L);
+  const im=kIm(t,ST.shown[L]||stDef(t,L)),x=ST.xf;
+  if(x&&x.ch.includes(L)){const a=kIm(t,x.from[L]||stDef(t,L));if(a._ok&&im._ok){const k=x.t/ST_XF,e=k*k*(3-2*k);return stBlend(a,im,e);}}
+  return im;}
 
 // suit -> atlas + render tint. The Great Ones ride a squad model in their own colours until they get Blender builds
 // (1125-52B: the Great Ones have their own Blender models, atlas sid = the plain id, e.g. deadletter; an <id>_bk build is
@@ -97,7 +265,7 @@ function own(id,base,tint){return FAF_ATLAS[id]?{sid:id}:FAF_ATLAS[id+'_bk']?{si
 const LOOK={sandtrap:{sid:'sandtrap_bk'},backdraft:{sid:'backdraft_bk'},holyroller:{sid:'holyroller_bk'},foxeylady:{sid:'foxeylady_bk'},
   poison:{sid:'poison_bk'},solitaire:{sid:'solitaire_bk'},funadama:{sid:'namor_bk'},angie:{sid:(ALT_SID.angie1119_bk&&FAF_ATLAS.angie1119_bk)?'angie1119_bk':'angie_bk'},morningstar:{sid:'morningstar'},
   deadletter:own('deadletter','solitaire_bk',{col:'#5fd8ff',a:0.55,lift:0.18}),widow:own('widow','angie_bk',{col:'#d8f0c0',a:0.8,lift:0.12}),
-  undertow:own('undertow','namor_bk',{col:'#14c4b0',a:0.75}),anvil:own('anvil','foxeylady_bk',{col:'#c08a22',a:0.75})};
+  undertow:own('undertow','namor_bk',{col:'#14c4b0',a:0.75}),anvil:ALT_SID.anvil_old&&FAF_ATLAS.anvil_old?{sid:'anvil_old'}:own('anvil','foxeylady_bk',{col:'#5a86bd',a:0.75})};
 const tmp=document.createElement('canvas'),tg=tmp.getContext('2d');const TINTC=new Map();
 // COLOR SKINS (Joe 1130: "alt looks for each mech ... color skins ... for backdraft just reverse its color scheme. same with
 // most ... a new paint job, not a new render"). Skin 1 = REVERSED: the suit's two paint families (main + accent, found
@@ -105,16 +273,26 @@ const tmp=document.createElement('canvas'),tg=tmp.getContext('2d');const TINTC=n
 // Mirror match: side 2 wears skin 1. Test: ?skin=backdraft:1,funadama:0 · ?skin=all:1 · ?skin=off. Render-only.
 const SKINQ={};(QS.get('skin')||'').split(',').forEach(t=>{const a=t.split(':');if(a[0])SKINQ[a[0]]=a[1]==null?1:+a[1]||0;});
 const SKIN_NONE={};   // 1130: FOXEY now wears A FOX (orange + cream), so her mirror alt is the reverse like everyone else
+// 1203 TEARS OF PHOBOS · DLC PREVIEW (BLACKSITE only, Joe: "wire them into blacksite"): the four suits with page-0 art (PC 212)
+// are extra select tiles. They have no moves of their own yet (Joe's call), so each one fights with a shipped suit of its size
+// class: the sim gets a plain copy of that suit, so nothing about any fight changes. Render only. Only page 0 is drawn (idle,
+// walk, jab, heavy, hit, down, destroyed); every other pose falls back to the idle drawing.
+const TEARS_PRE=BLACKSITE?[['tears_backdraft_sf','backdraft','BACKDRAFT · SPACE FORCE','#ffd24a'],['tears_longgun','foxeylady','LONG GUN','#ffae42'],
+  ['tears_turncoat','sandtrap','TURNCOAT','#ff9bd0'],['tears_dronelord','morningstar','THE DRONE LORD','#7dffcf']].filter(t=>FAF_ATLAS[t[0]]&&F.CHARS[t[1]]):[];
+for(const [sid,host,name,col] of TEARS_PRE){F.CHARS[sid]=Object.assign({},F.CHARS[host],{name,short:name==='BACKDRAFT · SPACE FORCE'?'BACKDRAFT SF':name,color:col,pilot:'DLC PREVIEW',style:'TEARS OF PHOBOS · moves borrowed from '+F.CHARS[host].name,previewOf:host});
+  LOOK[sid]={sid};SKIN_NONE[sid]=1;}
+const SEL_IDS=()=>TEARS_PRE.length?F.ROSTER.concat(TEARS_PRE.map(t=>t[0])):F.ROSTER;
 // Joe 1130: "only have it matter when 2 players pick the same suit ... hold both triggers while selecting you can pick the
 // alt ... switch the opponent IF they pick the same one to go to the opposite". So: no mirror = everyone in the shipped
 // paint. In a mirror the FIRST to lock the suit decides: triggers held = they wear the ALT and the second gets the shipped
 // paint; not held = the reverse. The second picker never chooses; they always get the opposite (so the two can't match).
 // Keyboard: hold SHIFT while you confirm (2P: left SHIFT = P1, right SHIFT = P2).
 function skinOf(f,E){if(SKINQ.off!=null||SKIN_NONE[f.id])return 0;if(SKINQ[f.id]!=null)return SKINQ[f.id];if(SKINQ.all!=null)return SKINQ.all;
-  if(!(E&&E.f&&E.f[0].id===E.f[1].id))return 0;
+  if(!(E&&E.f&&E.f[0].id===E.f[1].id))return BLACKSITE&&cfg&&cfg.skin?cfg.skin[f.side]:0;
   return cfg&&cfg.skin?cfg.skin[f.side]:(f.side===1?1:0);}
 // the mirror call from the select screen: [side0, side1]; a side that hasn't picked yet counts as the second picker
-function mirrorSkins(id0,id1){if(!id0||id0!==id1)return [0,0];const first=sel.first!=null?sel.first:0,o=[0,0];o[first]=sel.alt[first]?1:0;o[1-first]=1-o[first];return o;}
+function mirrorSkins(id0,id1){if(!id0||id0!==id1)return BLACKSITE?[sel.alt[0]?1:0,sel.alt[1]?1:0]:[0,0];   // 1202 BLACKSITE: ALT PAINT on any pick (hold the alt input when you lock in)
+  const first=sel.first!=null?sel.first:0,o=[0,0];o[first]=sel.alt[first]?1:0;o[1-first]=1-o[first];return o;}
 function altHeld(who,pad){if(pad!=null){const p=padRead(pad);if(p.present&&p.A&&p.SU)return true;}
   return mode==='versus2p'?!!keys[who?'ShiftRight':'ShiftLeft']:!!(keys.ShiftLeft||keys.ShiftRight);}
 function hsv3(r,g,b){const mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn||1e-6;let h=mx===r?((g-b)/d)%6:mx===g?(b-r)/d+2:(r-g)/d+4;h*=60;if(h<0)h+=360;return [h,mx?(mx-mn)/mx:0,mx];}
@@ -147,9 +325,10 @@ const sizeFrac=id=>{let m=0;for(const r of F.ROSTER)m=Math.max(m,F.CHARS[r].hurt
 // draw a suit standing on (x,y) with its idle figure h*sizeFrac(id) px tall (h = the tallest suit's height in that frame)
 function drawSized(id,name,x,y,face,h,o){return drawCell(id,name,x,y,face,h*sizeFrac(id)/(1.12*F.CHARS[id].hurt[1]),o);}
 function sk(id){const L=LOOK[id]||LOOK.sandtrap,A=FAF_ATLAS[L.sid],c=F.CHARS[id];return A&&c?c.hurt[1]*1.12/A.vh:1;}
+function cellName(A,name){const n2=name.replace(/_d[12]_/,'_'),n3=name.replace(/_\d+$/,'_0');return A.frames[name]?name:A.frames[n2]?n2:A.frames[n3]?n3:'idle_0';}
 function drawCell(id,name,x,y,face,k,o){
   o=o||{};const L=LOOK[id]||LOOK.sandtrap,sid=L.sid,A=FAF_ATLAS[sid];if(!A)return false;k*=sk(id);
-  const fr=A.frames[name]||A.frames[name.replace(/_d[12]_/,'_')]||A.frames[name.replace(/_\d+$/,'_0')]||A.frames.idle_0;
+  const nm=cellName(A,name),fr=A.frames[nm];
   const pg=fr[2]||0;let im=sheet(sid,'color',pg);if(!im._ok)return false;if(o.skin)im=skinned(im,sid,o.skin,sid+'|c'+pg);
   let cw=A.cell[0],ch=A.cell[1],ax=A.anchor[0],ay=A.anchor[1],sx=fr[0]*cw,sy=fr[1]*ch,k1=k;
   const g2=o.hi?sheet2(sid,pg):null;
@@ -169,9 +348,33 @@ function drawCell(id,name,x,y,face,k,o){
     if(tk){if(TINTC.size>48)TINTC.clear();const c=document.createElement('canvas');c.width=cw;c.height=ch;c.getContext('2d').drawImage(tmp,0,0);TINTC.set(tk,c);}
     X.drawImage(tmp,-ax,-ay);}
   else X.drawImage(im,sx,sy,cw,ch,-ax,-ay,cw,ch);
-  const g=sheet(sid,'glow',pg);if(g._ok&&o.glow!==false){if(k!==k1){X.scale(k1/k,k1/k);cw=A.cell[0];ch=A.cell[1];ax=A.anchor[0];ay=A.anchor[1];sx=fr[0]*cw;sy=fr[1]*ch;}
-    X.globalCompositeOperation='lighter';X.globalAlpha=(o.alpha!=null?o.alpha:1)*0.85;X.drawImage(g,sx,sy,cw,ch,-ax,-ay,cw,ch);}
+  // 1130-182 THE EYE: o.eye = {rgb, tint, m, fl} (eyeOf below). A frame with an eye ANCHOR in the atlas (A.eye[frame] =
+  // [x, y, r, vis], 1x cell px like A.anchor) gets the glow sprite drawn there in the eye colour; a frame without one keeps
+  // the glow pass, which then takes the eye colour itself (m = how much: 0 = the pass untouched, the pre-182 look).
+  const g=sheet(sid,'glow',pg),ea=o.eye&&(o.eyeA!==undefined?o.eyeA:A.eye&&A.eye[nm]),gl=g._ok&&(o.glow!==false||(o.eye&&!ea));
+  if((gl||ea)&&k!==k1){X.scale(k1/k,k1/k);cw=A.cell[0];ch=A.cell[1];ax=A.anchor[0];ay=A.anchor[1];sx=fr[0]*cw;sy=fr[1]*ch;}
+  if(gl){X.globalCompositeOperation='lighter';const ga=(o.alpha!=null?o.alpha:1)*0.85*(o.glowK!=null?o.glowK:1);X.globalAlpha=ga;
+    const em=o.eye&&!ea?Math.min(1,o.eye.m):0,et=em>0.01?eyeTintCell(g,sx,sy,cw,ch,o.eye.tint):null;
+    if(!et){const gh=FX2?Math.min(ch,ay+2):ch;X.drawImage(g,sx,sy,cw,gh,-ax,-ay,cw,gh);}   // at rest (m 0): the pre-182 draw, byte for byte · 1202 FX FIX: the glow pass stops at the feet line (TO AND FRO's orb beam ran down through the floor)
+    else{const gk=(o.glow!==false?1-em:0)+(o.eye.fl>0?Math.min(1,o.eye.fl):0);   // 'lighter' adds: (1-m)·pass + m·tinted + the flare's pass
+      if(gk>0){X.globalAlpha=ga*Math.min(1,gk);X.drawImage(g,sx,sy,cw,ch,-ax,-ay,cw,ch);}X.globalAlpha=ga*em;X.drawImage(et,-ax,-ay);}}
+  if(ea&&ea[3]>0.01)drawEye(ea[0]-ax,ea[1]-ay,ea[2],ea[3]*(o.alpha!=null?o.alpha:1)*(o.glowK!=null?o.glowK:1),o.eye);
   X.restore();return true;}
+// the eye glow sprite at an anchor (cell space): a white-hot core, the colour, a soft bloom; the flare swells and whitens it
+function drawEye(x,y,r,a,e){const c=e.rgb,fl=e.fl||0,R=r*(2.6+1.8*fl);X.globalCompositeOperation='lighter';
+  if(FX2){X.globalAlpha=Math.min(1,a);X.drawImage(eyeSprite(c,fl),x-R,y-R,R*2,R*2);return;}   // 1202: the same glow, baked
+  const g=X.createRadialGradient(x,y,0,x,y,R);g.addColorStop(0,'rgba(255,255,255,'+Math.min(1,0.8+0.2*fl)+')');g.addColorStop(Math.min(0.6,0.2+0.15*fl),'rgba('+c+',0.95)');g.addColorStop(0.55,'rgba('+c+',0.3)');g.addColorStop(1,'rgba('+c+',0)');
+  X.globalAlpha=Math.min(1,a);X.fillStyle=g;X.beginPath();X.arc(x,y,R,0,7);X.fill();}
+// no anchor yet: the glow pass cell recoloured. 1201 FIX: the glow pass carries an opaque BLACK body silhouette (faf52 and
+// the 180 renders alike), so only its LIT pixels take the colour, weighted by their brightness (max channel); near-black
+// (< EYE_LIT) stays black, and black adds nothing under 'lighter', so the body is never tinted. Baked once per cell + tint.
+const EYE_LIT=8,EYC=new Map();
+function eyeTintCell(g,sx,sy,cw,ch,tint){const key=(g.src||g._k||'')+'|'+sx+','+sy+','+cw+','+ch+'|'+tint;let c=EYC.get(key);if(c!==undefined)return c;
+  c=document.createElement('canvas');c.width=cw;c.height=ch;const q=c.getContext('2d',{willReadFrequently:true});q.drawImage(g,sx,sy,cw,ch,0,0,cw,ch);
+  try{const I=q.getImageData(0,0,cw,ch),d=I.data,t=tint.split(',').map(Number);
+    for(let i=0;i<d.length;i+=4){const v=Math.max(d[i],d[i+1],d[i+2]);if(v<EYE_LIT){d[i]=d[i+1]=d[i+2]=0;continue;}const w=v/255;d[i]=t[0]*w;d[i+1]=t[1]*w;d[i+2]=t[2]*w;}
+    q.putImageData(I,0,0);}catch(e){c=null;}   // an unreadable sheet (file://): no tint, the pass as it was
+  if(EYC.size>256)EYC.clear();EYC.set(key,c);return c;}
 
 /* ============================ AUDIO (tiny synth; CK BOOT: the first press on a blocked page only wakes it) ============================ */
 let AC=null;function ac(){if(!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)();}catch(e){AC=null;}}return AC;}
@@ -183,6 +386,13 @@ function tone(f0,f1,dur,type,vol,delay){const a=ac();if(!a||a.state!=='running'|
 function noise(dur,vol,lp){const a=ac();if(!a||a.state!=='running'||MUTE)return;const n=Math.floor(a.sampleRate*dur),b=a.createBuffer(1,n,a.sampleRate),d=b.getChannelData(0);
   for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,2);const s=a.createBufferSource();s.buffer=b;const f=a.createBiquadFilter();f.type='lowpass';f.frequency.value=lp||1800;
   const g=a.createGain();g.gain.value=vol||0.2;s.connect(f);f.connect(g);g.connect(a.destination);s.start();}
+// 1130-177 THE CHORUS: a ringing anvil blow, synthesized (a struck-bar partial set: 1, 2.76, 5.4 x the root, long decay),
+// rising a whole step per blow through the rotation; the all-together beat is a low stacked strike; the coup de grace
+// (ANVIL's PICK spike, after a beat of silence) is the loudest: a high bright ring over a deep one
+function anvilCoup(){tone(1320,1310,1.6,'triangle',0.16);tone(1320*2.76,1320*2.7,0.7,'sine',0.06);tone(98,96,1.8,'sine',0.22);tone(147,146,1.5,'triangle',0.14);noise(0.25,0.5,1400);}
+function anvilRing(i,last){const f=last?196:330*Math.pow(2,i*2/12),v=last?0.16:0.07+i*0.005;
+  tone(f,f*0.995,last?1.4:0.7,'triangle',v);tone(f*2.76,f*2.74,last?0.9:0.45,'sine',v*0.5);tone(f*5.4,f*5.38,0.25,'sine',v*0.25);
+  if(last){tone(f*1.5,f*1.49,1.2,'triangle',v*0.7);tone(f*0.5,f*0.5,1.0,'sine',v*0.8);}noise(last?0.18:0.05,last?0.4:0.16,last?900:3500);}
 const SFX={hit:l=>{noise(0.08+l*0.03,0.18+l*0.06,600+l*500);tone(180-l*25,50,0.12,'sine',0.12);},block:()=>{tone(1400,900,0.05,'square',0.04);noise(0.04,0.08,4000);},
   special:()=>tone(300,900,0.18,'sawtooth',0.05),super:()=>{tone(120,1200,0.5,'sawtooth',0.07);tone(240,2400,0.5,'square',0.03,0.05);},
   ko:()=>{noise(0.6,0.35,500);tone(90,30,0.7,'sine',0.2);},ui:()=>tone(660,880,0.05,'square',0.04),ok:()=>{tone(520,1040,0.08,'square',0.05);},
@@ -224,7 +434,7 @@ let SAVE=(()=>{try{return JSON.parse(localStorage.getItem('faf_duel'))||{};}catc
 // ?unlock (the league cab): every suit and Great One open for this session only. It is its OWN flag, never written into
 // SAVE, and save() is a no-op in this mode. The cab also names its frame "faf-league" and adds #unlock, so the unlock holds
 // even when a browser drops the query string of a local framed page.
-const UNLOCK_ALL=QS.has('unlock')||/(^#|[#&])unlock\b/.test(location.hash||'')||/\bfaf-league\b/.test(window.name||'');
+const UNLOCK_ALL=BLACKSITE||QS.has('unlock')||/(^#|[#&])unlock\b/.test(location.hash||'')||/\bfaf-league\b/.test(window.name||'');
 function save(){if(UNLOCK_ALL)return;try{localStorage.setItem('faf_duel',JSON.stringify(SAVE));}catch(e){}}
 const locked=id=>!!F.CHARS[id].lock&&!SAVE.clear&&!UNLOCK_ALL;
 
@@ -243,18 +453,20 @@ if(window.CKBoot&&GS==='boot')CKBoot.hold(Infinity);
 function toTitle(){GS='title';idleT=0;DEMO=false;paused=false;if(M&&M.setPaused)M.setPaused(false);}
 function startDemo(){const pool=F.ROSTER.slice(0,8),r=Math.random;const a=pool[(r()*8)|0];let b=pool[(r()*8)|0];if(b===a)b=pool[(pool.indexOf(a)+3)%8];
   DEMO=true;demoT=0;startFight({mode:'demo',p1:a,p2:b,stage:F.STAGES[(r()*5)|0],cpu:[true,true],lvl:[2,2],seed:(r()*1e6)|0});}
-function startFight(c){cfg=c;M=F.match({modern:MODERN?[!(c.cpu&&c.cpu[0]),!(c.cpu&&c.cpu[1])]:null,p1:c.p1,p2:c.p2,team1:c.team1,team2:c.team2,seed:c.seed||((Math.random()*1e9)|0),training:c.mode==='training',infMeter:c.mode==='training'&&TR.inf});
-  GS='fight';paused=false;M.setPaused&&M.setPaused(false);LATCH[0]={};LATCH[1]={};endT=0;FX.length=0;DFX_P.length=0;CAM.snap=true;BAN.length=0;shake=0;R0.clear&&R0.clear();RM.length=0;TR.hist.length=0;TR.last=null;OBR.hit=-1;OBR.words.length=0;
+function startFight(c){cfg=c;M=F.match({modern:MODERN?[!(c.cpu&&c.cpu[0]),!(c.cpu&&c.cpu[1])]:null,enhCost:MODERN?ENH:0,lenient:LENHUMAN?[!(c.cpu&&c.cpu[0])&&LENREAD,!(c.cpu&&c.cpu[1])&&LENREAD]:undefined,p1:c.p1,p2:c.p2,team1:c.team1,team2:c.team2,seed:c.seed||((Math.random()*1e9)|0),training:c.mode==='training',infMeter:c.mode==='training'&&TR.inf});
+  GS='fight';paused=false;M.setPaused&&M.setPaused(false);LATCH[0]={};LATCH[1]={};endT=0;FX.length=0;if(FX2)FX2D.clear();fx2Reset();DFX_P.length=0;CHO=null;CAM.snap=true;BAN.length=0;shake=0;R0.clear&&R0.clear();RM.length=0;TR.hist.length=0;TR.last=null;OBR.hit=-1;OBR.words.length=0;
   for(const id of new Set([].concat(c.team1||[c.p1],c.team2||[c.p2])))preloadPages(id);
+  ST_TOD=c.tod||ST_TOD0;for(const t in PLATE_DIR0)PLATE_DIR[t]=PLATE_DIR0[t];if(c.pdir)PLATE_DIR[c.stage]=c.pdir;   // 1202 BLACKSITE stage picks (render-only)
+  stReset(c);   // 1130-166 stage damage states (render-only)
   if(c.mode==='training')resetTraining();}
-function resetTraining(){const E=M.E;E.f[0].x=W/2-120;E.f[1].x=W/2+120;for(const f of E.f){f.y=GROUND;f.vx=f.vy=0;f.hp=f.maxhp;f.move=null;f.mkey='';f.state='stand';f.hitstun=f.blockstun=f.kd=0;f.airHit=false;f.juggle=0;f.juggleFull=false;f.bigT=0;}E.projs.length=0;E.zones.length=0;E.f[0].face=1;E.f[1].face=-1;}
+function resetTraining(){const E=M.E;E.f[0].x=W/2-120;E.f[1].x=W/2+120;for(const f of E.f){f.y=GROUND;f.vx=f.vy=0;f.hp=f.maxhp;f.move=null;f.mkey='';f.state='stand';f.hitstun=f.blockstun=f.kd=0;f.airHit=false;f.juggle=0;f.juggleFull=false;f.bigT=0;f.pickOut=false;}E.projs.length=0;E.zones.length=0;E.f[0].face=1;E.f[1].face=-1;}
 function newSel(m,size){mode=m;sel={alt:[false,false],first:null,step:0,cur:[0,1],pick:[null,null],ready:[false,false],stage:-1,who:0,size:size||0,team:[[],[]]};
   if(m==='raid')sel.team[1]=['morningstar'];
   if(m==='versus2p')sel.cur=[0,1];GS='select';}
-function beginFromSelect(){const st=sel.stage<0?F.STAGES[(Math.random()*5)|0]:F.STAGES[sel.stage];
+function beginFromSelect(){const st=sel.stage<0?F.STAGES[(Math.random()*5)|0]:SEL_ST[sel.stage].id,x=stX();
   if(mode==='arcade'){startArcade(sel.pick[0]);return;}
-  if(sel.size){startFight({mode:mode,team1:sel.team[0],team2:sel.team[1],stage:st,cpu:[false,true],lvl:[diff,diff]});return;}
-  startFight({skin:mirrorSkins(sel.pick[0],sel.pick[1]),mode:mode==='training'?'training':'versus',p1:sel.pick[0],p2:sel.pick[1],stage:st,cpu:[false,mode==='versus'],lvl:[diff,diff],two:mode==='versus2p'});}
+  if(sel.size){startFight({tod:x.tod,pdir:x.pdir,mode:mode,team1:sel.team[0],team2:sel.team[1],stage:st,cpu:[false,true],lvl:[diff,diff]});return;}
+  startFight({tod:x.tod,pdir:x.pdir,skin:mirrorSkins(sel.pick[0],sel.pick[1]),mode:mode==='training'?'training':'versus',p1:sel.pick[0],p2:sel.pick[1],stage:st,cpu:[false,mode==='versus'],lvl:[diff,diff],two:mode==='versus2p'});}
 function startArcade(suit){const pool=F.ROSTER.slice(0,8).filter(x=>x!==suit);let s=(Math.random()*1e9)|0;
   const R=()=>(s=(Math.imul(s,1664525)+1013904223)>>>0)/4294967296;for(let i=pool.length-1;i>0;i--){const j=(R()*(i+1))|0;[pool[i],pool[j]]=[pool[j],pool[i]];}
   ARC={suit,rung:0,autos:pool,base:diff,cont:0};GS='vs';endT=0;}
@@ -282,7 +494,7 @@ function menuKey(code,pad){
       if(it==='ARCADE')newSel('arcade');else if(it==='VERSUS CPU')newSel('versus');else if(it==='VERSUS 2P')newSel('versus2p');
       else if(it==='TRAINING')newSel('training');else if(it==='TAG 2 v 2')newSel('tag',2);else if(it==='TAG 3 v 3')newSel('tag',3);else if(it.startsWith('BOSS RAID'))newSel('raid',3);else if(it==='MOVE LIST'){mlFrom='menu';mlPage=0;GS='movelist';}
       else if(it==='HOW TO PLAY'){howFrom='menu';GS='howto';}
-      else if(it.startsWith('SQUAD WAVES'))location.href='waves.html'+(QS.get('from')?'?from='+QS.get('from'):'');}
+      else if(it.startsWith('SQUAD WAVES'))location.href='waves.html'+(QS.get('from')||BLACKSITE?'?'+[QS.get('from')?'from='+QS.get('from'):'',BLACKSITE?'blacksite':''].filter(Boolean).join('&'):'');}
     return;}
   if(GS==='howto'){if(isBack(code)||isOk(code)){GS=howFrom==='pause'?'fight':'menu';}return;}                  // back into the (still paused) duel
   if(GS==='movelist'){const ids=mlFrom==='pause'&&M?fightIds():F.ROSTER,np=mlPages(F.movelist(mlId),ML_CAP).length;
@@ -296,7 +508,8 @@ function menuKey(code,pad){
   if(GS==='fight'){
     if(paused){pauseKey(code);return;}
     if(code==='Escape'||code==='KeyP'){setPause(true,pad===1?1:0);pauseSub='';SFX.ui();return;}
-    if(cfg.mode==='training'){if(code==='Tab')TR.hit=!TR.hit;if(code==='KeyR'||code==='Backspace')resetTraining();if(code==='KeyT')TR.dummy=DUMMIES[(DUMMIES.indexOf(TR.dummy)+1)%DUMMIES.length];}
+    if(cfg.mode==='training'){if(code==='Tab')TR.hit=!TR.hit;if(code==='KeyR'||code==='Backspace')resetTraining();if(code==='KeyT')TR.dummy=DUMMIES[(DUMMIES.indexOf(TR.dummy)+1)%DUMMIES.length];
+      if(DEVLOCAL&&ST.on&&/^Digit[123]$/.test(code)){ST.force=+code[5];stTrigger(60);}}   // 166: ?dev on a local page: 1 / 2 / 3 = the stage state
     return;}
   if(GS==='results'){if(window.CKBoot&&CKBoot.held())return;if(endT<54)return;                         // CK BOOT: ~0.9 s results hold
     const opts=resultOpts();
@@ -317,12 +530,25 @@ function doResult(o){
 
 /* ---- character select ---- */
 const GRID_COLS=7;
+// the stage picker's list: the five shipped stages; the BLACKSITE adds the test stage, its two looks and the older plates
+const SEL_ST=F.STAGES.map(id=>({id})).concat(BLACKSITE?[
+  {id:'tranquility',name:'TRANQUILITY PARK',sub:'day into night: round 1 by day, then the damaged night'},
+  {id:'tranquility',tod:'day',name:'TRANQUILITY PARK · DAY',sub:'the normal day, all match'},
+  {id:'tranquility',tod:'night',name:'TRANQUILITY PARK · NIGHT',sub:'the damaged night, all match (states by round)'},
+  {id:'newqom',pdir:'newqom1118',name:'NEW QOM · 1118',sub:'the older Atmodome plates'},
+  {id:'newqom',pdir:'newqom',name:'NEW QOM · 1117',sub:'the first in-the-wall plates'},
+  {id:'ishtar',pdir:'ishtar',name:'ISHTAR · SULFUR',sub:'the older sulfur plate'},
+  {id:'crawler',pdir:'crawler1202',name:'THE LUNAR CRAWLER · 1202',sub:'true scale: five suits tall (PC 194), for Joe\'s look'},
+  {id:'tears_phobos',tod:'night',name:'TEARS · PHOBOS DROP',sub:'DLC preview (PC 195): the states change by round'},
+  {id:'tears_line',tod:'night',name:'TEARS · THE LINE AT OLYMPUS MONS',sub:'DLC preview (PC 195): the states change by round'},
+  {id:'tears_palace',tod:'night',name:'TEARS · THE CLIFF PALACE',sub:'DLC preview (PC 195): the states change by round'}]:[]);
+const stX=()=>{const e=sel.stage<0?null:SEL_ST[sel.stage];return e?{tod:e.tod,pdir:e.pdir}:{};};
 function selectKey(code,pad){
-  const ids=F.ROSTER,n=ids.length,two=mode==='versus2p';
+  const ids=SEL_IDS(),n=ids.length,two=mode==='versus2p';
   if(sel.step===2){                                            // the stage
     if(sel.size&&isBack(code)){sel.step=0;sel.team[sel.who].pop();return;}
-    if(isL(code)||code==='ArrowLeft'){sel.stage=sel.stage<=-1?4:sel.stage-1;SFX.ui();}
-    else if(isR(code)||code==='ArrowRight'){sel.stage=sel.stage>=4?-1:sel.stage+1;SFX.ui();}
+    if(isL(code)||code==='ArrowLeft'){sel.stage=sel.stage<=-1?SEL_ST.length-1:sel.stage-1;SFX.ui();}
+    else if(isR(code)||code==='ArrowRight'){sel.stage=sel.stage>=SEL_ST.length-1?-1:sel.stage+1;SFX.ui();}
     else if(isOk(code)){SFX.ok();beginFromSelect();}
     else if(isBack(code)){sel.step=1;sel.pick[1]=null;sel.ready[1]=false;if(two){sel.ready=[false,false];sel.step=0;}}
     return;}
@@ -377,14 +603,29 @@ function pauseKey(code){const it=pauseItems();
 
 /* ============================ FX (render-only) ============================ */
 const FX=[],BAN=[];let shake=0,flashW=0;const R0=new Map();const RM=[];const OBR={hit:-1,words:[]};
-function spark(x,y,col,n,sp,life){for(let i=0;i<n;i++){const a=Math.random()*6.283,v=(0.4+Math.random())*sp;FX.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v-1,life:life||18,max:life||18,col,sz:2+Math.random()*3});}}
-function ring(x,y,col,r){FX.push({ring:1,x,y,r:4,max:r,life:14,col});}
+function spark(x,y,col,n,sp,life){if(FX2)return spark2(x,y,col,n,sp,life);for(let i=0;i<n;i++){const a=Math.random()*6.283,v=(0.4+Math.random())*sp;FX.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v-1,life:life||18,max:life||18,col,sz:2+Math.random()*3});}}
+function ring(x,y,col,r){if(FX2){FX2D.spawn(FX2D.get('RING',col),x,y,{sc:r/62,rot:Math.random()*6.283});return;}FX.push({ring:1,x,y,r:4,max:r,life:14,col});}
+/* 1202 FX2 (render-only): a spark call becomes ONE baked drawing (+ at most 4 chips) by what it is: dust / smoke = a puff,
+   fire = a fire burst, anything else = a starburst in its colour. The old n-particle sprays are gone (fewer draws, not more). */
+const FX2_DUST={'#9fb0bd':'DUST','#8fa3bd':'DUST','#c2954f':'DUST','#5a6070':'SMOKE'},FX2_FIRE={'#ff7a1a':1,'#ff5a1a':1};
+function spark2(x,y,col,n,sp,life){const c=String(col).toLowerCase(),pw=Math.sqrt(n*sp),r=Math.random;
+  if(FX2_DUST[c]){const nm=FX2_DUST[c],s=Math.max(0.35,Math.min(1.4,pw/7));if(nm==='DUST'&&y>GROUND-20){FX2D.spawn(nm,x-14*s,y-8*s,{sc:s,vx:-0.5,fl:true});FX2D.spawn(nm,x+14*s,y-8*s,{sc:s,vx:0.5});}else FX2D.spawn(nm,x,y,{sc:s,vy:-0.4,fl:r()<0.5});return;}
+  if(FX2_FIRE[c]){FX2D.spawn('FIREBURST',x,y,{sc:Math.max(0.4,Math.min(1.3,pw/8)),fl:r()<0.5});return;}
+  FX2D.spawn(FX2D.get('STAR',c),x,y,{sc:Math.max(0.35,Math.min(2.4,pw/9)),rot:r()*6.283});
+  for(let i=0,m=Math.min(4,n>>2);i<m;i++){const a=r()*6.283,v=(0.6+r())*sp;FX.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v-1,life:life||18,max:life||18,col,sz:3+r()*2});}}
+// the move names that throw fire / water: their hits add a fire burst / a splash under the star (render-only flavour)
+const FX2_HITR=[18,24,31,40],FX2_STARK=0.2;   // HIT1..4 baked radii; star radius x scale <= FX2_STARK x the foe's height
+const FX2_FIREMV=/^(FLAMER|TWIN FLAMER|AFTERBURNER|ONE LAST BURN|ATMODOME FLASH|PICK ME UP)$/,FX2_WATERMV=/^(WATER JET|TIDAL DRUM|WATERSPOUT|RIP CURRENT|RIPTIDE|BLACK WATER|WHIRLPOOL)$/;
 function banner(text,side,col,big,life){BAN.push({text,side,col:col||'#fff',big:!!big,life:life||70,max:life||70});}
 function rmem(f){let r=R0.get(f);if(!r){r={flash:0,koT:0,boostT:0,jumps:0,face:f.face,turn:0,lastHp:f.hp,red:f.hp,redT:0};R0.set(f,r);}return r;}
 function onEvents(ev){
   for(const e of ev){const f=e.f;
     switch(e.k){
-      case 'hit':{const l=e.lvl||1;spark(e.x,e.y,l>=4?'#ffd24a':l>=3?'#ffb04a':'#fff2c8',5+l*3,3+l*1.1,14+l*2);ring(e.x,e.y,'#fff',12+l*7);shake=Math.max(shake,2+l*1.6);rmem(f).flash=0.9;SFX.hit(l);
+      case 'hit':{const l=e.lvl||1;if(FX2){const R=Math.random,L4=Math.min(4,l),hh=F.heightOf(f),rm=rmem(f);   // 1202 FX FIX: the star is capped to the foe's drawn height (never past about half a small suit), one star per foe at a time
+          if(rm.star)FX2D.kill(rm.star);rm.star=FX2D.spawn('HIT'+L4,e.x,e.y,{rot:R()*6.283,sc:Math.min(0.9+0.15*l,Math.max(0.3,FX2_STARK*hh/FX2_HITR[L4-1]))});ring(e.x,e.y,l>=3?'#ffd24a':'#fff',Math.min(12+l*7,Math.max(14,hh*0.3)));
+          if(FX2_FIREMV.test(e.name||''))FX2D.spawn('FIREBURST',e.x,e.y+6,{sc:0.7+0.12*l,fl:R()<0.5,delay:1});else if(FX2_WATERMV.test(e.name||'')){FX2D.spawn('SPLASH:blue',e.x,e.y+30,{sc:0.7+0.1*l});FX2D.spawn('DROPS:blue',e.x,e.y+20,{sc:0.6+0.08*l,fl:R()<0.5});}
+          shake=Math.max(shake,2+l*1.6);rmem(f).flash=0.9;SFX.hit(l);if(e.counter)banner('COUNTER',e.by.side,'#ff5b6b',false,50);break;}
+        spark(e.x,e.y,l>=4?'#ffd24a':l>=3?'#ffb04a':'#fff2c8',5+l*3,3+l*1.1,14+l*2);ring(e.x,e.y,'#fff',12+l*7);shake=Math.max(shake,2+l*1.6);rmem(f).flash=0.9;SFX.hit(l);
         if(e.counter)banner('COUNTER',e.by.side,'#ff5b6b',false,50);break;}
       case 'block':spark(e.x,e.y,'#7fd0ff',8,2.5,12);ring(e.x,e.y,'#7fd0ff',26);SFX.block();break;
       case 'special':banner(e.name,f.side,f.c.color,false,70);SFX.special();break;
@@ -398,7 +639,9 @@ function onEvents(ev){
       case 'rage':banner('HYDRAZINE RAGE',f.side,'#ff5a1a',true,90);break;
       case 'big':banner('GET BIG!',f.side,'#7fd0ff',true,90);shake=12;break;
       case 'small':banner('BACK TO SIZE',f.side,'#7fd0ff',false,50);break;
-      case 'selfburn':spark(f.x,f.y-100*f.c.size,'#ff7a1a',8,2,16);break;
+      case 'selfburn':if(FX2){const sz=f.c.size*(f.bigT>0?2:1),nz=FX2_MUZAT[f.id+'|'+((f.move&&f.move.name)||'')];   // 1202 FX FIX: at the flamer's nozzle (small), else a vent burst behind her back
+          if(nz)FX2D.spawn('FIREBURST',f.x+f.face*nz[0]*sz,f.y-nz[1]*sz,{sc:0.45,fl:f.face<0,under:false});else FX2D.spawn('FIREBURST',f.x-f.face*f.c.hurt[0]*0.5*(f.bigT>0?2:1),f.y-100*sz,{sc:0.6,fl:f.face>0});break;}
+        spark(f.x,f.y-100*f.c.size,'#ff7a1a',8,2,16);break;
       case 'combo':if(e.n>=3)banner(e.n+' HIT COMBO  '+e.dmg,e.side,'#ffd24a',false,80);break;
       case 'ko':banner('K.O.',-1,'#ff4d4d',true,140);shake=14;SFX.ko();break;
       case 'roundover':if(e.how==='time')banner('TIME',-1,'#ffd24a',true,120);break;
@@ -407,10 +650,21 @@ function onEvents(ev){
       case 'dash':spark(f.x,GROUND-4,'#9fb0bd',6,2,14);break;
       case 'tele':spark(f.x,f.y-60,'#7fd0ff',16,3,16);break;
       case 'clash':spark(e.x,e.y,'#fff',14,3,14);ring(e.x,e.y,'#fff',30);break;
-      case 'round':banner('ROUND '+e.n,-1,'#cfd6e0',true,90);SFX.round();break;
+      case 'chorus':CHO={x:e.x,crew:e.crew,side:e.f.side,id:e.f.id,land:0};SFX.super();OBR.words.push({w:'"'+e.say+'"',x:f.x,y:f.y-F.heightOf(f)-30,t:0});break;   // 177: the crew is called (his own call line)
+      case 'chorusbeat':anvilRing(e.i,e.last);spark(e.x,e.on.y-F.heightOf(e.on)*0.55,'#cfe6ff',e.last?28:12,e.last?4:2.5,e.last?22:12);shake=Math.max(shake,e.last?14:5);rmem(e.on).flash=e.last?1:0.6;break;
+      case 'pound':pndAdd(e);shake=Math.max(shake,e.drawn?10:e.str==='H'?9:6);SFX.hit(3);break;   // 173: the ring is drawn to the sim's radius
+      case 'crewcall':tone(660,1320,0.16,'square',0.04);break;   // 182 ...AND ANOTHER ONE: the call (the move's name card is the 'special' banner)
+      case 'crewland':{const big=e.enh;shake=Math.max(shake,big?13:8);SFX.hit(big?3:2);anvilRing(big?3:1,false);spark(e.x,GROUND-8,'#8fa3bd',big?22:12,big?4:2.5,big?24:16);
+        pndAdd({f:e.f,x:e.x,r:e.r*(big?1.9:1.25),ac:6,drawn:1});if(big){if(FX2){const rs=e.r*2.2/62;FX2D.spawn(FX2D.get('RING','#c2a47a'),e.x,GROUND-2,{sc:rs,sy:rs*0.22,under:true});}else ring(e.x,GROUND-10,'#c2a47a',e.r*2.2);spark(e.x,GROUND-6,'#c2954f',18,3.5,30);}break;}   // the shock (ENHANCED: bigger + the dust ring; 1202 FX FIX: the ring lies flat on the floor, behind the fighters)
+      case 'crewdissolve':spark(e.x,GROUND-110,'#5a86bd',22,3.2,26);spark(e.x,GROUND-110,'#9fb7d8',12,2.4,20);spark(e.x,GROUND-160,'#5aff7a',6,1.6,16);SFX.block();break;   // blue-steel fragments, nothing left on the floor
+      case 'crewleave':spark(e.x,GROUND-4,'#9fb0bd',6,2,14);SFX.jump();break;
+      case 'chorusturn':rmem(f).eyeF=1;break;   // 182: the eye's flare as he turns the head to the PICK spike
+      case 'catch':rmem(f).catchT=10;spark(e.x,e.y,'#9fd8ff',6,2,10);break;
+      case 'pickturn':spark(e.x,e.y,'#cfe6ff',4,1.5,8);break;
+      case 'round':banner('ROUND '+e.n,-1,'#cfd6e0',true,90);SFX.round();stTrigger(100);break;   // 166: the stage state swaps in the banner, never in play
       case 'fight':banner('FIGHT!',-1,'#ff5b6b',true,50);break;
       case 'tag':banner('TAG — '+f.c.name,f.side,'#7fd0ff',false,60);SFX.special();break;
-      case 'next':banner(f.c.name+' — IN!',-1,f.c.color,true,70);break;
+      case 'next':banner(f.c.name+' — IN!',-1,f.c.color,true,70);stTrigger(60);break;   // 166: TAG / RAID: each KO'd teammate = a round
       case 'assist':banner('ASSIST — '+e.name,f.side,f.c.color,false,50);break;
       case 'weak':spark(e.x,e.y,'#ffd24a',10,3,16);ring(e.x,e.y,'#ffd24a',30);if(!rmem(f).wb||frame-rmem(f).wb>40){banner(e.part+'!',e.by.side,'#ffd24a',false,50);rmem(f).wb=frame;}break;
       case 'break':banner('BROUGHT TO A KNEE',-1,'#ffd24a',true,110);shake=16;SFX.ko();spark(f.x,f.y-F.heightOf(f)*0.5,'#ffd24a',30,6,30);break;
@@ -426,19 +680,19 @@ function onEvents(ev){
       case 'oblit':for(const b of BAN)if(b.text==='K.O.')b.life=Math.min(b.life,8);flashW=0.5;shake=6;SFX.super();ring(f.x,f.y-F.heightOf(f)*0.5,f.c.color,90);break;
       case 'oblitbeat':{const o=e.on,cx=o.x,cy=o.y-F.heightOf(o)*0.55;spark(cx,cy,f.c.color,14+e.n*6,3+e.n,20);spark(cx,cy,'#fff',6,2,14);ring(cx,cy,f.c.color,40+e.n*14);shake=Math.max(shake,5+e.n*3);SFX.hit(3);rmem(o).flash=0.9;
         if(e.fx==='case')OBR.words.push({w:['CENTAURI','CHARLOTTE','FANFARE'][e.n-1],x:cx,y:cy-80-e.n*26,t:0});break;}
-      case 'obliterated':{const by=e.by,cx=f.x,cy=f.y-F.heightOf(f)*0.5;flashW=1;shake=24;SFX.ko();noise(0.9,0.4,300);tone(70,25,1.1,'sawtooth',0.12);
+      case 'obliterated':{const by=e.by,cx=f.x,cy=f.y-F.heightOf(f)*0.5;flashW=1;shake=24;SFX.ko();if(e.coup)anvilCoup();noise(0.9,0.4,300);tone(70,25,1.1,'sawtooth',0.12);
         spark(cx,cy,by.c.color,60,8,44);spark(cx,cy,'#ffffff',30,6,30);spark(cx,cy,'#ffd24a',24,5,36);ring(cx,cy,'#fff',160);ring(cx,cy,by.c.color,240);
         OBR.hit=frame;OBR.name=e.name;OBR.say=e.say;OBR.col=by.c.color;OBR.who=by.c.name;break;}
       case 'oblitmiss':banner('OUT OF RANGE — '+e.need+' NEEDED',f.side,'#9fb0bd',false,90);SFX.block();break;
     }}}
-function tickFX(){for(const p of FX){p.life--;if(p.ring){p.r+=(p.max-p.r)*0.3;continue;}p.x+=p.vx;p.y+=p.vy;p.vy+=0.12;p.vx*=0.96;}
+function tickFX(){if(FX2)FX2D.tick();for(const p of FX){p.life--;if(p.ring){p.r+=(p.max-p.r)*0.3;continue;}p.x+=p.vx;p.y+=p.vy;p.vy+=0.12;p.vx*=0.96;}
   for(let i=FX.length-1;i>=0;i--)if(FX[i].life<=0)FX.splice(i,1);for(const b of BAN)b.life--;for(let i=BAN.length-1;i>=0;i--)if(BAN[i].life<=0)BAN.splice(i,1);
   if(shake>0)shake*=0.82;if(shake<0.3)shake=0;if(flashW>0)flashW-=0.06;if(DOWNFX&&GS==='fight'&&!paused)dfxTick();}
 function drawFX(){X.save();X.globalCompositeOperation='lighter';
   // PERF 1117 (HIGH TABLE docs/PERF-3D-RULES.md 2): draw at most the 90 newest sparks/rings (they all still spawn + age)
   for(let i=Math.max(0,FX.length-90);i<FX.length;i++){const p=FX[i];const a=clamp(p.life/p.max,0,1);if(p.ring){X.strokeStyle=p.col;X.globalAlpha=a;X.lineWidth=3;X.beginPath();X.arc(p.x,p.y,p.r,0,7);X.stroke();continue;}
     X.globalAlpha=a;X.fillStyle=p.col;X.fillRect(p.x-p.sz/2,p.y-p.sz/2,p.sz,p.sz);}
-  X.restore();}
+  X.restore();if(FX2)FX2D.drawAll(X,'over');}
 
 /* ============================ STAGE ============================ */
 /* ---- THE CAMERA (1117, render-only): zooms to frame both full bodies; a giant pulls it out, two exos pull it in.
@@ -449,6 +703,8 @@ const ZMIN=PLATE_K0>1.15?0.8:0.92;
 const CAM={z:1,x0:0,y0:0,on:QS.get('cam')!=='0'&&!CLASSIC,snap:true};const CAM0={z:1,x0:0,y0:0};
 function camTarget(E){if(!CAM.on||!E)return CAM0;let L=1e9,R=-1e9,T=1e9,Tp=1e9;
   for(const f of E.f){const k=f.bigT>0?2:1,hw=f.c.hurt[0]*k,h=F.heightOf(f);L=Math.min(L,f.x-hw-60);R=Math.max(R,f.x+hw+60);T=Math.min(T,f.y-h-46);Tp=Math.min(Tp,f.y-h*1.12-16);}   // Tp: the drawn sprite top (1.12 = sk) + a small margin
+  if(CHO)for(const x of CHO.crew){L=Math.min(L,x-120);R=Math.max(R,x+120);}   // 177: the crew's ring is in the shot
+  if(E.crews)for(const c of E.crews){L=Math.min(L,c.x-c.hw-30);R=Math.max(R,c.x+c.hw+30);}   // 182: the crew drop's marker is in the shot
   const B=GROUND+34,spanX=Math.max(R-L,330),spanY=B-T;let z=clamp(Math.min(W/spanX,(H-66)/spanY),ZMIN,1.9);
   if(E.freeze>0)z*=1.06;const vw=W/z;let x0=(L+R)/2-vw/2;x0=vw>=W?(W-vw)/2:clamp(x0,0,W-vw);
   return {z,x0,y0:Math.min(B-H/z,Tp)};}   // zoom floor hit (a giant in the air): the view rises with the head instead of cropping it
@@ -458,7 +714,7 @@ function camApply(c,pf){const z=1+(c.z-1)*pf,x0=c.x0*pf,y0=c.y0*pf;X.scale(z,z);
 function drawStage(t,E,cam){const S=STAGE_INFO[t]||STAGE_INFO.pod19;cam=cam||CAM0;
   const g=X.createLinearGradient(0,0,0,H);g.addColorStop(0,S.sky[0]);g.addColorStop(1,S.sky[1]);X.fillStyle=g;X.fillRect(0,0,W,H);
   let any=false;
-  for(const [L,pf] of [['far',0.35],['mid',0.65],['near',1]]){const im=plate(t,L);if(im._ok){any=true;X.save();camApply(cam,pf);X.imageSmoothingEnabled=true;const pk=PLATE_K[PLATE_DIR[t]||t]||PLATE_K0;X.drawImage(im,480-528*pk,GROUND-GROUND*pk,1056*pk,540*pk);X.restore();}}
+  for(const [L,pf] of [['far',0.35],['mid',0.65],['near',1]]){const im=stLayer(t,L);if(im._ok){any=true;X.save();camApply(cam,pf);X.imageSmoothingEnabled=true;const pk=PLATE_K[PLATE_DIR[t]||t]||PLATE_K0;X.drawImage(im,480-528*pk,GROUND-GROUND*pk,1056*pk,540*pk);if(L==='far'&&ST.on&&ST.stage===t)stDrawFx(t,pk);if(L==='mid'&&ST.on&&ST.stage===t)stDrawP(pk);X.restore();}}
   X.save();camApply(cam,1);
   if(!any){X.fillStyle='#0b0e16';X.fillRect(-200,GROUND,W+400,H);X.strokeStyle=S.acc;X.globalAlpha=0.4;X.beginPath();X.moveTo(-200,GROUND);X.lineTo(W+200,GROUND);X.stroke();X.globalAlpha=1;}
   // fog of the theater (render-only)
@@ -515,16 +771,16 @@ function trPick(f,r,G){
   if(f.state==='stand'&&r.trPrev==='crouch')return run('tr_crouch_out');
   return null;}
 /*@transition-end*/
-const OB_K=st=>st<30?Math.min(3,(st/7.5)|0):st<F.OB_HIT?4+(((st-30)/12|0)%2):6;     // the Obliteration's 7 drawings over its beats
+const OB_K=(st,h)=>{h=h||F.OB_HIT;return st<30?Math.min(3,(st/7.5)|0):st<h?4+(((st-30)/12|0)%2):6;};     // the Obliteration's 7 drawings over its beats
 function poseOf(f){
   const L=poseLegacy(f),m=f.move,st=f.state,O=M&&M.E&&M.E.oblit,r=rmem(f);let n=null;
   const ph=m?(()=>{const s0=m.su+(m.travel||0);return f.sf<=s0?[0,f.sf/Math.max(1,s0)]:f.sf<=s0+m.ac?[1,(f.sf-s0)/Math.max(1,m.ac)]:[2,(f.sf-s0-m.ac)/Math.max(1,m.rc)];})():null;
   const d3=()=>ph[0],d4=()=>ph[0]===0?Math.min(1,(ph[1]*2)|0):ph[0]===1?2:3,d6=()=>ph[0]===0?Math.min(2,(ph[1]*3)|0):ph[0]===1?3:4+Math.min(1,(ph[1]*2)|0);
   const d7=()=>ph[0]===0?Math.min(3,(ph[1]*4)|0):ph[0]===1?4+Math.min(1,(ph[1]*2)|0):6;
   if(st==='dazed')n=['dazed',2,((f.animT/14)|0)%2];
-  else if(st==='oblit'&&O)n=['oblit',7,OB_K(O.st)];
+  else if(st==='oblit'&&O)n=['oblit',7,OB_K(O.st,O.hit)];
   else if(m&&m.isSuper)n=['super',7,d7()];
-  else if(m&&m.isSpecial&&/^[A-D]$/.test(f.mkey))n=['spec_'+f.mkey,7,d7()];
+  else if(m&&m.isSpecial&&/^[A-E]$/.test(f.mkey))n=['spec_'+f.mkey,7,d7()];   // 182: spec_E = ANVIL's crew call
   else if(m){const k=f.mkey;
     if(k==='2L')n=['crouch_L',3,d3()];else if(k==='2M')n=['crouch_M',4,d4()];else if(k==='2H')n=['crouch_H',6,d6()];else if(k==='3H')n=['sweep',6,d6()];
     else if(k==='jL')n=['air_L',3,d3()];else if(k==='jM')n=['air_M',4,d4()];else if(k==='jH')n=['air_H',6,d6()];
@@ -541,8 +797,8 @@ function kdOld(f,i){if(KD_NEW)return null;const L=LOOK[f.id]||LOOK.sandtrap,A=FA
 function poseLegacy(f){
   const m=f.move,st=f.state,r=rmem(f);let act='idle',i=((f.animT/8)|0)%4,rot=0,sy=1,dy=0,dmg=true,hide=false;
   if(st==='dazed'){act='hit';i=((f.animT/14)|0)%2;rot=0.05*Math.sin(f.animT*0.11);dmg=false;return {name:'hit_d2_'+i,rot,sy,dy,hide};}
-  if(st==='obliterated'){const O=M&&M.E.oblit,k=O?Math.max(0,O.st-F.OB_HIT):99;return {name:'destroyed_'+Math.min(9,(k/4)|0),rot:0,sy:1,dy:0,hide:false};}
-  if(st==='oblit'&&M&&M.E.oblit){return {name:'spec_'+OB_K(M.E.oblit.st),rot:0,sy:1,dy:0,hide:false};}
+  if(st==='obliterated'){const O=M&&M.E.oblit,k=O?Math.max(0,O.st-(O.hit||F.OB_HIT)):99;return {name:'destroyed_'+Math.min(9,(k/4)|0),rot:0,sy:1,dy:0,hide:false};}
+  if(st==='oblit'&&M&&M.E.oblit){return {name:'spec_'+OB_K(M.E.oblit.st,M.E.oblit.hit),rot:0,sy:1,dy:0,hide:false};}
   if(st==='ko'){if(f.y<GROUND-2){act='hit';i=1;rot=clamp(f.vy*0.03,-0.6,0.6)*-1;}else{r.koT++;act='destroyed';i=Math.min(9,(r.koT/6)|0);dmg=false;}}
   else if(f.brk>0&&!m){act=f.hitstun>0?'hit':'block';i=0;sy=0.62;rot=0.06;}                   // BROUGHT TO A KNEE (SC172)
   else if(f.mountT>0){act='air';i=1;rot=-0.35;}
@@ -564,15 +820,52 @@ function poseLegacy(f){
   else if(st==='walk'||st==='walkb'){act='walk';i=((f.animT/5)|0)%4;if(st==='walkb')i=3-i;}
   const fr=f.hp/f.maxhp,tier=fr<0.33?2:fr<0.66?1:0;
   return {name:act+(dmg&&tier&&/^(idle|walk|jab|heavy|hit)$/.test(act)?'_d'+tier:'')+'_'+i,rot,sy,dy,hide};}
+/*@eye*/
+// 1130-182 THE EYE IS WIRED (render-only: reads the sim, writes nothing back). eyeWant = what ANVIL's eye should be now:
+// 0 BLUE (rest, the HAMMER-face attacks, blocks, walking) · 1 RED (the PICK-spike strikes, the PICK THROW until he catches
+// it, ANVIL FALL, ...AND ANOTHER ONE from the crew's fall until its slam is spent) · THE CHORUS: BLUE -> RED across the
+// sequence, fully RED from the turn to the spike (CHORUS_T.turn) through the coup de grace. eyeStep ramps toward it over
+// EYE_RAMP frames, with a brief FLARE when it switches to red. The crew's eyes are always GREEN (EYE_GREEN).
+const EYE_RAMP=4,EYE_FLARE=7,EYE_RGB={blue:[90,180,255],red:[255,48,32],green:[80,255,120]};
+function eyeWant(f,E,T){const O=E&&E.oblit;
+  if(O&&O.fx==='chorus'&&O.side===f.side&&(O.ph==='seq'||O.result==='obliterated'))return O.ph==='seq'?Math.max(0,Math.min(1,O.st/T.turn)):1;
+  if(f.state==='ko'||f.hp<=0)return 0;
+  const m=f.move,w=f.c.wpn||{};
+  if(f.pickOut||(m&&(m.isSuper||w[f.mkey]==='spike'||w[f.mkey]==='both')))return 1;
+  for(const c of (E&&E.crews)||[])if(c.owner===f&&(c.ph==='fall'||(c.ph==='slam'&&c.t<c.t0+c.C.ac)))return 1;
+  return 0;}
+function eyeStep(r,want){const m=r.eyeM||0;if(want>=1&&!(r.eyeW>=1)&&m<0.5)r.eyeF=1;r.eyeW=want;
+  r.eyeM=want>m?Math.min(want,m+1/EYE_RAMP):Math.max(want,m-1/EYE_RAMP);r.eyeF=Math.max(0,(r.eyeF||0)-1/EYE_FLARE);return r.eyeM;}
+function eyeMix(m){const a=EYE_RGB.blue,b=EYE_RGB.red;return [0,1,2].map(i=>Math.round(a[i]+(b[i]-a[i])*m));}
+/*@eye-end*/
+// 1201 FIX: THE EYE HOLD (render only). Where a drawing hides the lens (anchor vis < EYE_HOLD_VIS: the haft or an arm
+// across the face at contact, ANVIL FALL's landing), the last VISIBLE anchor's eye strength is held at the current
+// drawing's own anchor (its lens spot, so it rides the head) for EYE_HOLD_N ticks, then fades over EYE_HOLD_FADE. It resets
+// at every move start (and when the move ends), so it never lights an eye that no drawing of that move showed. ANVIL only.
+// EYE_HOLD_NO: the 16 drawings where the lens is covered BY DESIGN (RESULT-1201-180: turned away, destroyed, the guard over
+// the face, spec_B_4/5) never take a held eye.
+const EYE_HOLD_VIS=0.15,EYE_HOLD_N=45,EYE_HOLD_FADE=12,EYE_HOLD_NO=/^(tr_turn_[0-2]|destroyed_[2-9]|crew_dissolve_5|np_block_0|spec_B_[45])$/;
+function eyeHold(r,A,nm,key,sf){const ea=A&&A.eye&&A.eye[nm];
+  if(r.ehKey!==key||(sf!=null&&sf<r.ehSf)){r.ehKey=key;r.ehV=0;r.ehP=null;}r.ehSf=sf;
+  if(ea&&ea[3]>=EYE_HOLD_VIS){r.ehV=ea[3];r.ehP=ea;r.ehF=frame;return ea;}
+  if(!r.ehV||EYE_HOLD_NO.test(nm))return ea;
+  const age=frame-r.ehF,k=age<=EYE_HOLD_N?1:Math.max(0,1-(age-EYE_HOLD_N)/EYE_HOLD_FADE);if(k<=0){r.ehV=0;return ea;}
+  const q=ea||r.ehP;return [q[0],q[1],q[2],Math.max(ea?ea[3]:0,r.ehV*k)];}
+function eyeOf(r,want){const m=eyeStep(r,want);return {m,rgb:eyeMix(m).join(','),tint:EYE_RGB.red.join(','),fl:r.eyeF};}
+const EYE_GREEN={m:1,rgb:EYE_RGB.green.join(','),tint:EYE_RGB.green.join(','),fl:0};
 function drawSuit(f,E){
   const r=rmem(f),L=LOOK[f.id]||LOOK.sandtrap,k=(f.bigT>0?2:1);
   const p=Object.assign({},framePick(FAF_ATLAS[L.sid],poseOf(f),fr=>!fr[2]||sheet(L.sid,'color',fr[2])._ok));
+  {const A=FAF_ATLAS[L.sid],ok=n=>A&&A.frames[n]&&(!A.frames[n][2]||sheet(L.sid,'color',A.frames[n][2])._ok);   // 1130-173: the pick's own drawings, as they land
+    if(r.catchT>0){r.catchT--;if(!f.move&&ok('catch_'+(r.catchT>5?0:1)))p.name='catch_'+(r.catchT>5?0:1);}
+    if(f.pickOut&&ok('np_'+p.name))p.name='np_'+p.name;
+    const CO=E&&E.oblit;if(CO&&CO.fx==='chorus'&&CO.ph==='seq'){if(CO.side===f.side)p.name=choAnvil(choPose(CO.st,0),A);else if(f.state==='kneel')p.name='crouch_1';}}
   const O=M&&M.E&&M.E.oblit,ob=O&&O.ph!=='window'&&O.result!=='miss'&&O.result!=='none'?O:null;let oa=1;
   if(ob){const st=ob.st,win=f.side===ob.side;
     if(!win&&ob.fx==='lift'&&st>=24&&st<F.OB_HIT)p.dy=-Math.min(260,(st-24)*9)+(st>F.OB_HIT-8?(st-(F.OB_HIT-8))*34:0);   // HEAVY LIFT: up out of sight, then down
-    if(win&&ob.fx==='lift'&&st>=24&&st<F.OB_HIT)p.dy=-Math.min(220,(st-24)*8)+(st>F.OB_HIT-8?(st-(F.OB_HIT-8))*30:0);
+    if(win&&ob.fx==='lift'&&st>=24&&st<F.OB_HIT)p.dy=obLiftDy(st);
     if(win&&ob.fx==='cloak'&&st>=8&&st<F.OB_HIT)oa=0.12+0.08*Math.sin(frame*0.7);                                 // SIX GHOSTS: cloaked
-    if(win&&ob.fx==='orb'&&st>=20&&st<54)p.dy=-Math.min(140,(st-20)*10)+(st>44?(st-44)*14:0);}                      // TO AND FRO: up on the wing-jets, down
+    if(win&&ob.fx==='orb'&&st>=20&&st<54)p.dy=obOrbDy(st);}                      // TO AND FRO: up on the wing-jets, down
   if(r.boostT>0)r.boostT--;if(r.flash>0)r.flash-=0.12;
   // shadow
   if(f.mountT<=0){X.save();X.fillStyle='rgba(0,0,0,.45)';X.beginPath();X.ellipse(f.x,GROUND+3,f.c.hurt[0]*1.3*(f.bigT>0?2:1)*clamp(1-(GROUND-f.y)/(400*Math.max(1,f.c.size)),0.3,1),7*Math.max(1,f.c.size*0.8),0,0,7);X.fill();X.restore();}
@@ -584,9 +877,15 @@ function drawSuit(f,E){
   const cloak=f.cloakT>0?0.18+0.1*Math.sin(frame*0.5):1;
   if(f.state==='oblit')flash=Math.max(flash,0.25+0.2*Math.sin(frame*0.5));if(f.state==='dazed')flash=Math.max(flash,0.12+0.12*Math.sin(frame*0.25));
   const dsh=DOWNFX?dfxPre(f,r):null,dx=dsh?dsh[0]:0,dy=dsh?dsh[1]:0;   // 162: the damage shake moves this sprite only
-  const ok=drawCell(f.id,p.name,f.x+dx,f.y+(p.dy||0)+dy,f.face,k,{rot:p.rot,sy:p.sy,flash,flashCol:superGlow||f.state==='oblit'?'#ffd24a':f.c.rage&&f.rage?'#ff5a1a':f.brk>0||f.state==='dazed'?'#ffd24a':'#fff',alpha:inv*cloak*oa,hi:true,skin:skinOf(f,M&&M.E)});
-  if(F.isGiant(f)&&f.orbLit){X.save();X.globalCompositeOperation='lighter';const oy=f.y-F.heightOf(f)*0.71,ox=f.x+f.face*f.c.hurt[0]*0.45;const gg=X.createRadialGradient(ox,oy,2,ox,oy,60);gg.addColorStop(0,'rgba(240,200,255,.95)');gg.addColorStop(1,'rgba(177,75,255,0)');X.fillStyle=gg;X.beginPath();X.arc(ox,oy,60,0,7);X.fill();X.restore();}
+  // 1130-180: ANVIL's one blue eye is his glow pass: it flickers on heavy hits and dims to an ember on KO (render only)
+  const glowK=f.id!=='anvil'?stanceK(f,frame):(f.hp<=0||f.state==='ko')?0.2:((f.hitstun>12||f.kd>0||f.brk>0)&&(frame>>1)%3===0)?0.12:1;
+  const eye=f.id==='anvil'&&f.c.wpn?eyeOf(r,eyeWant(f,E,F.CHORUS_T)):null;   // 1130-182: BLUE / RED (the 177+ builds; ?anvil=old keeps its own glow: its own faf52 art, anvil_old)
+  const AE=eye&&FAF_ATLAS[L.sid],eyeA=AE&&AE.eye?eyeHold(r,AE,cellName(AE,p.name),(E&&E.oblit&&E.oblit.fx==='chorus'&&E.oblit.side===f.side&&E.oblit.ph==='seq')?E.oblit:f.move||null,f.move?f.sf:null):undefined;   // 1201 FIX: THE EYE HOLD
+  if(FX2)r.drawn={name:p.name,y:f.y+(p.dy||0)+dy,k,sy:p.sy||1};   // 1202 FX FIX: where the body was drawn (FX that ride it read this)
+  const ok=drawCell(f.id,p.name,f.x+dx,f.y+(p.dy||0)+dy,f.face,k,{rot:p.rot,sy:p.sy,flash,glowK,eye,eyeA,flashCol:superGlow||f.state==='oblit'?'#ffd24a':f.c.rage&&f.rage?'#ff5a1a':f.brk>0||f.state==='dazed'?'#ffd24a':'#fff',alpha:inv*cloak*oa,hi:true,skin:skinOf(f,M&&M.E)});
+  if(F.isGiant(f)&&f.orbLit){X.save();X.globalCompositeOperation='lighter';const oy=f.y-F.heightOf(f)*0.71+(FX2?p.dy||0:0),ox=f.x+f.face*f.c.hurt[0]*0.45;if(FX2){X.drawImage(orbSprite(),ox-60,oy-60,120,120);X.restore();}else{const gg=X.createRadialGradient(ox,oy,2,ox,oy,60);gg.addColorStop(0,'rgba(240,200,255,.95)');gg.addColorStop(1,'rgba(177,75,255,0)');X.fillStyle=gg;X.beginPath();X.arc(ox,oy,60,0,7);X.fill();X.restore();}}
   if(f.mark>0){X.save();X.strokeStyle='#ff3b3b';X.lineWidth=2;const my=f.y-F.heightOf(f)*0.6,rr=14+4*Math.sin(frame*0.3);X.beginPath();X.arc(f.x,my,rr,0,7);X.moveTo(f.x-rr-8,my);X.lineTo(f.x+rr+8,my);X.moveTo(f.x,my-rr-8);X.lineTo(f.x,my+rr+8);X.stroke();X.restore();}
+  if(ok)drawTell(f,p.name,f.x+dx,f.y+(p.dy||0)+dy,k,inv*cloak*oa,frame);   // 1203-220: the stance tell
   if(DOWNFX&&ok)dfxDraw(f,r,p,f.x+dx,f.y+(p.dy||0)+dy,k,inv*cloak*oa);
   if(!ok)drawFallback(f,k,p);
   if(f.bigT>0&&f.bigT<120&&(frame>>2)%2)drawCell(f.id,p.name,f.x,f.y,f.face,1,{alpha:0.35,skin:skinOf(f,M&&M.E)});}
@@ -665,15 +964,135 @@ function dfxDraw(f,r,p,x,y,k,alpha){const I=r.dfxI||0;if(I<0.02)return;if(!DFX_S
 function dfxTick(){for(const q of DFX_P){q.life--;q.x+=q.vx;q.y+=q.vy;if(q.k){q.vx*=0.985;q.vy*=0.99;q.sz*=1.012;}else{q.vy+=0.28;q.vx*=0.95;}}
   for(let i=DFX_P.length-1;i>=0;i--)if(DFX_P[i].life<=0||DFX_P[i].y>GROUND+6)DFX_P.splice(i,1);}
 function dfxDrawP(){if(!DFX_P.length||!DFX_S)return;X.save();
-  for(const q of DFX_P)if(q.k){const a=clamp(q.life/q.max,0,1);X.globalAlpha=q.a*Math.min(1,a*1.6)*Math.min(1,(q.max-q.life)/6+0.2);X.drawImage(DFX_S.smoke,q.x-q.sz/2,q.y-q.sz/2,q.sz,q.sz);}
+  for(const q of DFX_P)if(q.k&&FX2){const a=clamp(q.life/q.max,0,1);FX2D.draw(X,'SMOKE',Math.min(7,((1-a)*8)|0),q.x,q.y,q.sz/40,0,q.vx<0,Math.min(1,q.a*1.3));}   // 1202: baked cel puffs
+  else if(q.k){const a=clamp(q.life/q.max,0,1);X.globalAlpha=q.a*Math.min(1,a*1.6)*Math.min(1,(q.max-q.life)/6+0.2);X.drawImage(DFX_S.smoke,q.x-q.sz/2,q.y-q.sz/2,q.sz,q.sz);}
   X.globalCompositeOperation='lighter';
   for(const q of DFX_P)if(!q.k){const a=clamp(q.life/q.max,0,1),s=q.sz*(0.4+0.6*a);X.globalAlpha=Math.min(1,a*1.5);X.drawImage(DFX_S.spark,q.x-s/2,q.y-s/2,s,s);}
   X.restore();}
 /*@downfx-end*/
 
+/* ---- 1130-173 THE PICK (render-only). The spinning pick: the atlas's pickspin_0..7 once the art lands (8 drawings, one turn
+   = 8 x 3 ticks; the cell's anchor = the pick's centre), until then a placeholder pick baked once (haft + curved spike in blue steel; no shadowBlur, no gradient per
+   frame). THE GROUND POUND ring + crack: each pound pushes one ring; its radius follows the suit's own move clock exactly as
+   the sim's hit test does (0 -> R over the active ticks), then holds at R and fades; R is the event's r = the sim's poundR, so
+   the ring reaches exactly as far as it hits. A crack decal (baked once, seeded) lies under it. Capped: PND_CAP rings. ---- */
+const PND=[],PND_CAP=4;let PK_S=null;
+function pkBake(){const mk=(w,h,fn)=>{const c=document.createElement('canvas');c.width=w;c.height=h;fn(c.getContext('2d'));return c;};
+  let sd=0x173;const r=()=>((sd=(Math.imul(sd,1664525)+1013904223)>>>0)/4294967296);
+  PK_S={pick:mk(96,96,g=>{g.translate(48,48);g.lineCap='round';g.strokeStyle='#151d2a';g.lineWidth=9;g.beginPath();g.moveTo(0,40);g.lineTo(0,-30);g.stroke();
+      g.strokeStyle='#aab6c6';g.lineWidth=3;g.beginPath();g.moveTo(-8,38);g.lineTo(8,38);g.stroke();                       // the crossbar's foot
+      g.fillStyle='#1b3152';g.fillRect(-12,-40,24,16);g.strokeStyle='#0a111c';g.lineWidth=2;g.strokeRect(-12,-40,24,16);
+      g.fillStyle='#2b4a76';g.beginPath();g.moveTo(10,-38);g.quadraticCurveTo(34,-34,44,-6);g.lineTo(38,-8);g.quadraticCurveTo(28,-28,10,-26);g.closePath();g.fill();
+      g.strokeStyle='#9aa9bd';g.lineWidth=2;g.beginPath();g.moveTo(12,-37);g.quadraticCurveTo(34,-33,44,-6);g.stroke();     // the worn edge
+      g.fillStyle='#aab6c6';g.fillRect(-20,-38,8,12);}),                                                                     // the poll's steel face
+    crack:mk(256,40,g=>{g.strokeStyle='rgba(10,14,22,.85)';g.lineCap='round';
+      for(let k=0;k<9;k++){let x=128,y=20,a=(k/9)*Math.PI*2;g.lineWidth=3;g.beginPath();g.moveTo(x,y);
+        for(let i=0;i<6;i++){a+=(r()-0.5)*0.9;const l=10+r()*14;x+=Math.cos(a)*l*1.6;y+=Math.sin(a)*l*0.28;g.lineTo(x,y);g.lineWidth=Math.max(1,3-i*0.4);}g.stroke();}
+      g.fillStyle='rgba(10,14,22,.55)';g.beginPath();g.ellipse(128,20,22,6,0,0,7);g.fill();})};}
+function pndAdd(e){const f=e.f;PND.push({f,mv:e.drawn?null:f.move,x:e.x,r:e.r,ac:e.ac||6,t:0,hold:0});while(PND.length>PND_CAP)PND.shift();}
+function pndK(q){if(q.mv&&q.f.move===q.mv){const s0=q.mv.su;return clamp((q.f.sf-s0)/q.ac,0,1);}return q.mv?1:clamp(q.t/q.ac,0,1);}
+function drawPound(){if(!PND.length)return;if(!PK_S)pkBake();X.save();
+  for(const q of PND){q.t++;const k=pndK(q);if(k>=1)q.hold++;const a=clamp(1-q.hold/22,0,1),R=q.r*k;
+    X.globalAlpha=clamp(1-q.hold/90,0,1)*0.9;const cw=Math.min(q.r*1.1,260);X.drawImage(PK_S.crack,q.x-cw/2,GROUND-cw*0.08,cw,cw*0.16);
+    if(a<=0||R<2)continue;X.globalAlpha=a*0.32;X.fillStyle='#8fa3bd';X.beginPath();X.ellipse(q.x,GROUND,R,Math.max(4,R*0.11),0,0,7);X.fill();   // the dust skirt
+    X.globalAlpha=a;X.strokeStyle='#dfe8f5';X.lineWidth=3;X.beginPath();X.ellipse(q.x,GROUND,R,Math.max(4,R*0.11),0,0,7);X.stroke();          // the ring's edge = the radius
+    X.globalAlpha=a*0.7;X.strokeStyle='#9fd8ff';X.lineWidth=2;X.beginPath();X.moveTo(q.x-R,GROUND-14);X.lineTo(q.x-R,GROUND+3);X.moveTo(q.x+R,GROUND-14);X.lineTo(q.x+R,GROUND+3);X.stroke();}
+  for(let i=PND.length-1;i>=0;i--)if(PND[i].hold>90)PND.splice(i,1);X.restore();}
+function drawPick(p){if(!PK_S)pkBake();const o=p.owner,L=LOOK[o.id]||LOOK.sandtrap,A=FAF_ATLAS[L.sid],k=((frame/3)|0)%8,nm='pickspin_'+k;
+  if(A&&A.frames[nm]&&drawCell(o.id,nm,p.x,p.y+75*sk(o.id),p.vx>=0?1:-1,1,{skin:skinOf(o,M&&M.E)}))return;   // pickspin: its centre is drawn 75 px over the cell's anchor (anvil173.py PK_UP)
+  X.save();X.translate(p.x,p.y);X.rotate((p.vx>=0?1:-1)*frame*0.52);X.drawImage(PK_S.pick,-48*o.c.size,-48*o.c.size,96*o.c.size,96*o.c.size);X.restore();}
+/* ---- 1130-177 THE CHORUS crew (render-only; ANVIL's OBLITERATION). Three mechs built like ANVIL drop in round the
+   dazed foe at the sim's crew x's and swing on the sequence's own clock (E.oblit.st, F.CHORUS_T): each HAMMER rises
+   through the beat before its blow and falls on it, so every hammer rises as the last one falls; all four together; the
+   crew steps back; ANVIL alone turns the head and drives the PICK spike home (the hit); the crew salutes, picks raised,
+   and lifts off. Placeholder: his own drawings, darker and plainer (no glow pass), until the crew pose set lands on the
+   atlas (crew_land / crew_raise / crew_strike / crew_recover / crew_salute, used if present). ---- */
+let CHO=null;
+function choPose(st,w){const T=F.CHORUS_T,bt=i=>T.first+i*T.beat,HIT=(M&&M.E&&M.E.oblit&&M.E.oblit.hit)||252;
+  if(st<T.land-6)return w?'land':(st<T.call?'raise':'strike');
+  if(st>=T.all-T.beat&&st<T.back)return st<T.all?'raise':'strike';
+  if(st>=T.back){if(w)return st>=T.salute?'salute':'recover';return st<T.turn?'recover':st<HIT-6?'raise':st<HIT?'raise2':'strike';}
+  for(let i=w;i<T.beats;i+=4){const b=bt(i);if(st<b-T.beat)break;if(st<b)return st<b-T.beat*0.5?'raise':'raise2';if(st<b+5)return 'strike';}
+  return 'recover';}
+function choName(ps,A){if(ps==='run')return crewSet(A,'crew_run',3)?'crew_run_'+(((frame/5)|0)%3):'walk_'+(((frame/5)|0)%4);   // 182: the rush in
+  const own='crew_'+ps.replace('2','');if(A&&A.frames[own])return own;
+  if(ps==='salute')return A&&A.frames.tr_win_1?'tr_win_1':'heavy_0';return {land:'air_1',raise:'heavy_0',raise2:'heavy_1',strike:'heavy_3',recover:'heavy_5'}[ps];}
+// 1201 FIX: ANVIL's OWN beats in THE CHORUS, on his own brawn drawings. 180 put the crew's body under the crew_* names,
+// so these never borrow them (choName is the crew's). raise = oblit_1 (the pick HIGH), raise2 = super_2 (OVER the head),
+// strike = oblit_2 (the head driven to the deck: every HAMMER turn, ALL together and the PICK spike, eye on the lens),
+// recover = oblit_0 (the carry); the pre-180 heavy_* poses when the oblit set isn't on the atlas.
+const CHO_ANVIL={land:'air_1',raise:'oblit_1',raise2:'super_2',strike:'oblit_2',recover:'oblit_0'},CHO_ANVIL_OLD={land:'air_1',raise:'heavy_0',raise2:'heavy_1',strike:'heavy_3',recover:'heavy_5'};
+function choAnvil(ps,A){const n=CHO_ANVIL[ps]||CHO_ANVIL.recover;return A&&A.frames[n]?n:CHO_ANVIL_OLD[ps]||'heavy_5';}
+function drawCrew(E){const O=E.oblit;if(!CHO||!O||O.fx!=='chorus'){CHO=null;return;}const T=F.CHORUS_T,st=O.ph==='seq'?O.st:(O.seq||330),L=LOOK[CHO.id]||LOOK.sandtrap,A=FAF_ATLAS[L.sid];
+  const lift=Math.max(0,st-T.lift),fade=clamp(1-lift/30,0,1);if(fade<=0||st<T.call)return;
+  drawSwarm(st,T,A,L.sid,fade);
+  X.save();if(!crewSet(A,'crew_run',3)){try{X.filter='brightness(0.62) saturate(0.55)';}catch(e){}}
+  // 182 §3: the three RUSH in from both screen edges (by him from his side, the two behind the foe from the far side)
+  const vx0=CAM.x0-90,vx1=CAM.x0+W/CAM.z+90;
+  CHO.crew.forEach((cx0,j)=>{const run=st<T.land,ps=run?'run':choPose(st,j+1),face=cx0<CHO.x?1:-1,back=st>=T.back?Math.min(1,(st-T.back)/12)*34:0,
+      k=clamp((st-T.call)/(T.land-T.call),0,1),ex=cx0<CHO.x?vx0:vx1,cx=run?ex+(cx0-ex)*(1-Math.pow(1-k,2)):cx0-face*back;
+    const dy=-(lift*lift)*0.5;
+    if(st>=T.land-1&&!CHO.land){CHO.land=1;shake=Math.max(shake,5);SFX.hit(1);for(const x of CHO.crew)spark(x,GROUND-6,'#8fa3bd',10,2.5,16);}   // the skid as they plant
+    if(run&&(frame&3)===0)spark(cx,GROUND-4,'#9fb0bd',2,1.5,10);
+    X.globalAlpha=0.4*fade;X.fillStyle='#000';X.beginPath();X.ellipse(cx,GROUND+3,60*clamp(1+dy/640,0.3,1),7,0,0,7);X.fill();X.globalAlpha=1;
+    drawCell(CHO.id,choName(ps,A),cx,GROUND+dy,face,1,{alpha:0.94*fade,glow:false,eye:EYE_GREEN,hi:true});
+    if(lift>0&&(frame&1))spark(cx,GROUND+dy+4,'#9fd8ff',2,1.5,10);});
+  X.restore();}
+/* ---- 1130-182 §3 THE SWARM (THE CHORUS): as ANVIL's eye turns red, more crew pour in from both screen edges behind the
+   three and ring the dazed foe at depth, green eyes lit. Cheap: a dark silhouette of the crew run (crew_run_0..2, or his
+   walk until it lands), baked once per drawing with its eye; no new body renders. Fixed layout, no RNG. ---- */
+const SWARM_N=12,SIL=new Map();
+function silCell(A,sid,nm){const key=sid+'|'+nm;let c=SIL.get(key);if(c)return c;const fr=A&&A.frames[nm];if(!fr)return null;
+  const pg=fr[2]||0,im=sheet(sid,'color',pg),gw=sheet(sid,'glow',pg);if(!im._ok||!(gw._ok||gw._bad))return null;
+  const cw=A.cell[0],ch=A.cell[1],ea=A.eye&&A.eye[nm];c=document.createElement('canvas');c.width=cw;c.height=ch;const g=c.getContext('2d');
+  g.drawImage(im,fr[0]*cw,fr[1]*ch,cw,ch,0,0,cw,ch);g.globalCompositeOperation='source-atop';g.globalAlpha=0.9;g.fillStyle='#0a0e16';g.fillRect(0,0,cw,ch);
+  g.globalCompositeOperation='lighter';g.globalAlpha=1;
+  if(ea){const e=EYE_GREEN.rgb,R=ea[2]*2.6,gr=g.createRadialGradient(ea[0],ea[1],0,ea[0],ea[1],R);gr.addColorStop(0,'rgba(255,255,255,.9)');gr.addColorStop(0.2,'rgba('+e+',.95)');gr.addColorStop(1,'rgba('+e+',0)');g.fillStyle=gr;g.beginPath();g.arc(ea[0],ea[1],R,0,7);g.fill();}
+  else if(gw._ok){const t=eyeTintCell(gw,fr[0]*cw,fr[1]*ch,cw,ch,EYE_GREEN.tint);if(t)g.drawImage(t,0,0);}
+  SIL.set(key,c);return c;}
+function drawSwarm(st,T,A,sid,fade){if(!A)return;const own=crewSet(A,'crew_run',3),n=own?3:4,id=CHO.id,vx0=CAM.x0-90,vx1=CAM.x0+W/CAM.z+90;
+  for(let i=0;i<SWARM_N;i++){const sd=i%2?1:-1,slot=i>>1,t0=T.call+10+slot*5+(sd>0?2:0),u=st-t0;if(u<0)continue;
+    const s=0.46+0.05*(slot%3),tx=CHO.x+sd*(120+slot*52),ex=sd<0?vx0:vx1,k=clamp(u/30,0,1),x=ex+(tx-ex)*(1-Math.pow(1-k,2)),y=GROUND-26-(0.62-s)*120;
+    const nm=k<1?(own?'crew_run_':'walk_')+(((frame/5+i)|0)%n):(own?'crew_run_0':'walk_0'),c=silCell(A,sid,nm);if(!c)continue;
+    const kk=s*sk(id),face=tx<CHO.x?1:-1,bob=k>=1?Math.sin((frame+i*7)*0.09)*1.5:0;
+    X.save();X.globalAlpha=0.9*fade;X.translate(x,y+bob);X.scale(face*kk,kk);X.drawImage(c,-A.anchor[0],-A.anchor[1]);X.restore();}}
+/* ---- 1130-182 ...AND ANOTHER ONE (render-only drawing of the sim's E.crews): the floor marker grows over the 0.3 s before
+   it lands; the crew mech falls from off the top (a streak), slams HAMMER first, then jumps back up out of frame or, BLOCKED,
+   dissolves on the spot. Its eye is always GREEN. Drawings, each used once its whole set is on ANVIL's atlas: crew_fall_0..2,
+   crew_slam_0..4, crew_jump_0..2, crew_dissolve_0..5; until then his own drawings, darker, and a fade for the dissolve. ---- */
+function crewSet(A,k,n){if(!A)return false;const c=A._sets||(A._sets={});let ok=c[k];if(ok===undefined){ok=true;for(let i=0;i<n;i++)if(!A.frames[k+'_'+i]){ok=false;break;}c[k]=ok;}return ok;}
+function crewFrame(A,ph,u,C){const pc=A&&A.frames.spec_C_4;
+  if(ph==='fall')return crewSet(A,'crew_fall',3)?'crew_fall_'+Math.min(2,(u/C.mark*3)|0):'air_1';
+  if(ph==='slam')return crewSet(A,'crew_slam',5)?'crew_slam_'+Math.min(4,(u/C.slam*5)|0):u<C.ac+2?(pc?'spec_C_4':'heavy_3'):(pc?'spec_C_5':'heavy_5');
+  if(ph==='leave')return crewSet(A,'crew_jump',3)?'crew_jump_'+Math.min(2,(u/C.leave*3)|0):'air_0';
+  return crewSet(A,'crew_dissolve',6)?'crew_dissolve_'+Math.min(5,(u/C.dissolve*6)|0):(pc?'spec_C_5':'heavy_5');}
+const CREW_STREAK=[560,0.5,0.8];
+function drawCrewDrop(E){if(!E.crews||!E.crews.length)return;
+  for(const c of E.crews){const o=c.owner,L=LOOK[o.id]||LOOK.sandtrap,A=FAF_ATLAS[L.sid],C=c.C,u=c.ph==='fall'?c.t:c.t-c.t0;
+    X.save();let y=GROUND,a=1;
+    if(c.ph==='fall'){const k=clamp(c.t/C.mark,0,1),R=c.hw*(0.3+0.7*k),ry=Math.max(4,c.hw*0.12);   // the marker, then the fall
+      X.globalAlpha=0.2+0.45*k;X.fillStyle='#000';X.beginPath();X.ellipse(c.x,GROUND+3,R,ry*R/c.hw,0,0,7);X.fill();
+      X.globalAlpha=0.3+0.55*k;X.strokeStyle='#5aff7a';X.lineWidth=c.enh?3:2;X.setLineDash([7,5]);X.beginPath();X.ellipse(c.x,GROUND+3,c.hw,ry,0,0,7);X.stroke();X.setLineDash([]);
+      y=GROUND-Math.pow(1-k,2)*760;
+      // 1201 FIX: the fall STREAK reads at 1x (look only). While the crew is still above the view, a light shaft drops in
+      // from the view's top toward the marker (its tapered tip reaches the floor at 80% of the fall); once the crew is in
+      // view the shaft only trails it (never below its feet). Additive, drawn behind the crew: a soft band + a bright core,
+      // brighter as it nears; CREW_STREAK = [trail length, band alpha, core alpha].
+      const S=CREW_STREAK,vt=CAM.y0,lead=y-260<vt,yb=lead?Math.max(y-30,vt+(GROUND-vt)*Math.min(1,k*1.25)):y-30,yt=Math.max(vt-20,Math.min(yb-40,y-S[0])),tip=lead?0.3:1;
+      if(yb>vt){X.globalCompositeOperation='lighter';X.globalAlpha=1;const ba=S[1]*(0.5+0.5*k),ca=S[2]*(0.55+0.45*k);
+        const sg=X.createLinearGradient(0,yt,0,yb);sg.addColorStop(0,'rgba(140,200,255,0)');sg.addColorStop(0.75,'rgba(150,210,255,'+ba.toFixed(3)+')');sg.addColorStop(1,'rgba(190,235,255,'+(ba*tip).toFixed(3)+')');
+        X.fillStyle=sg;X.fillRect(c.x-c.hw*0.3,yt,c.hw*0.6,yb-yt);
+        const cg=X.createLinearGradient(0,yt,0,yb);cg.addColorStop(0,'rgba(230,250,255,0)');cg.addColorStop(0.8,'rgba(235,252,255,'+ca.toFixed(3)+')');cg.addColorStop(1,'rgba(235,252,255,'+(ca*tip).toFixed(3)+')');
+        X.fillStyle=cg;X.fillRect(c.x-c.hw*0.05,yt,c.hw*0.1,yb-yt);X.globalCompositeOperation='source-over';}}
+    else if(c.ph==='leave')y=GROUND-u*u*1.4;
+    else if(c.ph==='dissolve'){a=clamp(1-u/C.dissolve,0,1);if(u<10&&(frame&1))spark(c.x+(Math.random()-0.5)*c.hw,GROUND-40-Math.random()*140,Math.random()<0.75?'#5a86bd':'#9fb7d8',2,1.8,16);}
+    if(!crewSet(A,'crew_slam',5)){try{X.filter='brightness(0.62) saturate(0.55)';}catch(e){}}
+    const fl=c.ph==='dissolve'&&!crewSet(A,'crew_dissolve',6)?0.55+0.45*Math.sin(frame*1.3):1;
+    drawCell(o.id,crewFrame(A,c.ph,u,C),c.x,y,c.face,1,{alpha:0.96*a*fl,glow:false,eye:EYE_GREEN,hi:true});
+    X.restore();}}
 /* ---- projectiles + zones (render-only drawings of sim objects) ---- */
-function drawProjs(E){X.save();X.globalCompositeOperation='lighter';
-  for(const p of E.projs){const col=p.col||'#fff',o=p.owner;
+function drawProjs(E){if(FX2)return drawProjs2(E);for(const p of E.projs)if(p.pick)drawPick(p);X.save();X.globalCompositeOperation='lighter';
+  for(const p of E.projs){if(p.pick)continue;const col=p.col||'#fff',o=p.owner;
     if(p.beam&&p.y0!=null&&Math.abs(p.y0-p.y)>20){const x0=o.x+o.face*60*o.c.size;X.globalAlpha=0.6+0.3*Math.sin(frame*0.9);X.strokeStyle=col;X.lineWidth=p.h*0.6;X.beginPath();X.moveTo(x0,p.y0);X.lineTo(p.x,p.y);X.stroke();X.globalAlpha=0.95;X.strokeStyle='#fff';X.lineWidth=6;X.beginPath();X.moveTo(x0,p.y0);X.lineTo(p.x,p.y);X.stroke();continue;}
     if(p.beam){const x0=o.x+o.face*60*o.c.size,len=p.x-x0;const g=X.createLinearGradient(0,p.y-p.h/2,0,p.y+p.h/2);g.addColorStop(0,'rgba(0,0,0,0)');g.addColorStop(0.5,col);g.addColorStop(1,'rgba(0,0,0,0)');
       X.globalAlpha=0.55+0.3*Math.sin(frame*0.9);X.fillStyle=g;X.fillRect(Math.min(x0,x0+len),p.y-p.h/2,Math.abs(len)+p.w/2,p.h);X.globalAlpha=0.9;X.fillStyle='#fff';X.fillRect(Math.min(x0,x0+len),p.y-4,Math.abs(len)+p.w/2,8);continue;}
@@ -682,13 +1101,94 @@ function drawProjs(E){X.save();X.globalCompositeOperation='lighter';
     X.globalAlpha=0.9;X.fillStyle='#fff';X.beginPath();X.arc(p.x,p.y,rr*0.45,0,7);X.fill();
     if(Math.random()<0.5)spark(p.x,p.y,col,1,1,10);}
   X.restore();}
-function drawZones(E){X.save();X.globalCompositeOperation='lighter';
+function drawZones(E){if(FX2)return drawZones2(E);X.save();X.globalCompositeOperation='lighter';
   for(const z of E.zones){const a=clamp(z.life/12,0,1)*clamp(z.t/6,0,1),col=z.col||'#fff';
     if(z.tall){for(let j=0;j<16;j++){const yy=GROUND-j*20,sw=Math.sin(frame*0.3+j*0.7)*z.w*0.35;X.globalAlpha=a*0.32;X.fillStyle=col;X.beginPath();X.ellipse(z.x+sw,yy,z.w*(0.5+j*0.03),10,0,0,7);X.fill();}
       X.globalAlpha=a*0.6;X.strokeStyle='#fff';X.lineWidth=2;X.beginPath();for(let j=0;j<=32;j++){const yy=GROUND-j*10,xx=z.x+Math.sin(frame*0.4+j*0.5)*z.w*0.5;j?X.lineTo(xx,yy):X.moveTo(xx,yy);}X.stroke();}
     else if(z.follow){for(let j=0;j<10;j++){const t=Math.random();X.globalAlpha=a*0.5;X.fillStyle=t<0.3?'#ffd24a':col;X.beginPath();X.arc(z.x-z.w+Math.random()*z.w*2,GROUND-120+(Math.random()-0.5)*60,8+Math.random()*16,0,7);X.fill();}}
     else{for(let j=0;j<7;j++){const ph=frame*0.02+j*1.7;X.globalAlpha=a*0.16;X.fillStyle=col;X.beginPath();X.arc(z.x+Math.sin(ph)*z.w*0.7,GROUND-40-Math.abs(Math.cos(ph*1.3))*Math.min(150,z.w),Math.min(90,z.w*0.6+20),0,7);X.fill();}}}
   X.restore();}
+
+/* ---- 1202 FX2 (render-only): projectiles + zones drawn from the baked cel sets (lib/fx2d.js). Reads the sim's projs and
+   zones, never writes them: what each one was last drawn as lives in FX2M / FX2Z (keyed by the object), so a shot that
+   leaves the list gets its impact (splash / explosion / star) at its last spot, and a new one gets its muzzle flash. ---- */
+const FX2M=new Map(),FX2Z=new Map(),FX2F={};let FX2G=0,FX2ZG=0;
+const FX2_WATERC={'#7fd0ff':'blue','#2e9bd8':'blue','#0e6a74':'teal'};
+// 1202 FX FIX (PC 197): where a shot's DRAWING starts, by suit + move, where the drawn cannon / launcher is not at the sim's
+// spawn point (the sim's hitbox is untouched). [ahead, up] in the sim's own size units (like its 60 / 100), read off the
+// drawings at the firing frame. The shot's drawing eases from there onto its real path over FX2_MUZEASE ticks.
+const FX2_MUZAT={'foxeylady|SHELL SHOOTER':[126,146],"foxeylady|BOX 'EM IN":[131,67],'poison|CANISTER LOB':[50,182],'backdraft|FLAMER':[86,92]},FX2_MUZEASE=8;
+function fx2Reset(){FX2M.clear();FX2Z.clear();}
+function fx2Every(key,n){if(frame%n||FX2F[key]===frame)return false;FX2F[key]=frame;return true;}   // once per n sim ticks, however often we render
+function fx2Kind(p){if(p.beam)return 'beam';const c=String(p.col||'').toLowerCase();if(FX2_WATERC[c])return 'water';if(c==='#3affe0')return 'die';if(c==='#cfe6ff')return 'shell';if(c==='#caa01a')return 'can';return 'bolt';}
+function fx2Impact(m){const R=Math.random;
+  if(m.k==='water'){FX2D.spawn('SPLASH:'+m.pn,m.x+m.dir*10,m.y+18,{sc:m.sc*0.9});FX2D.spawn('DROPS:'+m.pn,m.x,m.y+10,{sc:m.sc*0.8,fl:m.dir<0});}
+  else if(m.k==='die'){FX2D.spawn('SPLASH:teal',m.x,m.y+12,{sc:0.5});FX2D.spawn(FX2D.get('STAR','#3affe0'),m.x,m.y,{sc:0.6,rot:R()*6.283});}
+  else if(m.k==='shell')FX2D.spawn('EXPLOSION',m.x,m.y+10,{sc:0.7,fl:R()<0.5});
+  else if(m.k==='can'){FX2D.spawn(FX2D.get('STAR','#caa01a'),m.x,m.y,{sc:0.7,rot:R()*6.283});FX2D.spawn('TOXIC',m.x,m.y-6,{sc:0.9,vy:-0.5});}
+  else if(m.k==='bolt')FX2D.spawn(FX2D.get('STAR',m.col),m.x,m.y,{sc:0.5,rot:R()*6.283});}
+function drawProjs2(E){for(const p of E.projs)if(p.pick)drawPick(p);const gen=++FX2G;X.save();X.globalCompositeOperation='source-over';
+  for(const p of E.projs){if(p.pick)continue;const col=String(p.col||'#fff').toLowerCase(),o=p.owner,dir=p.vx<0?-1:1;let m=FX2M.get(p);
+    if(!m){const k=fx2Kind(p);m={k,col,born:frame,pn:FX2_WATERC[col]||'blue',sc:1,ox:0,oy:0};FX2M.set(p,m);
+      const mz=FX2_MUZAT[o.id+'|'+((p.m&&p.m.name)||'')];let mx=p.x-dir*10,my=p.y,mr=0;
+      if(mz){const sz=o.c.size*(o.bigT>0?2:1),a=Math.atan2(p.vy||0,Math.abs(p.vx)||1);mx=o.x+o.face*mz[0]*sz;my=o.y-mz[1]*sz;m.ox=mx-p.x;m.oy=my-p.y;mr=dir>0?a:-a;}   // drawn from the cannon / launcher, eased onto the shot's real path; the flash points along the shot
+      if(k!=='beam')FX2D.spawn(FX2D.get('MUZ',k==='water'?'#9fe8ff':k==='shell'?'#ffd24a':col),mx,my,{fl:dir<0,sc:k==='bolt'?0.7:0.95,rot:mr});}
+    m.gen=gen;m.x=p.x;m.y=p.y;m.dir=dir;const age=frame-m.born,k=m.k;
+    let px=p.x,py=p.y;if(m.ox||m.oy){const e=Math.max(0,1-age/FX2_MUZEASE);px+=m.ox*e;py+=m.oy*e;}   // render only: the hitbox stays at p.x / p.y
+    if(k==='beam'){const x0=o.x+o.face*60*o.c.size,ang=p.y0!=null&&Math.abs(p.y0-p.y)>20,y0=ang?p.y0:p.y,rot=Math.atan2(p.y-y0,p.x-x0);   // the bands are drawn before the suits (drawBeams2)
+      FX2D.draw(X,FX2D.get('MUZ',col),(age>>1)&1,x0,y0,1.1,rot,false);FX2D.draw(X,FX2D.get('STAR',col),(age>>1)&1,p.x,p.y,Math.min(0.8,Math.max(0.5,p.h/60)),age*0.3,false);continue;}
+    if(k==='water'){m.sc=p.h/26*(p.low?1.25:1.1);   // the jet itself is drawn before the suits (drawUnder2)
+      for(const z of E.zones)if(z.follow&&Math.abs(p.x-z.x)<z.w+20&&Math.abs(p.y-(GROUND-120))<80&&fx2Every('st'+p.id,4))FX2D.spawn('STEAM',p.x,p.y-10,{sc:0.9,vy:-1.2,vx:-dir*0.4,fl:frame&1});}   // water through fire = steam
+    else if(k==='die')FX2D.draw(X,'DIE',FX2D.frame('DIE',age),px,py,p.w/24,age*0.22*dir,false);
+    else if(k==='shell')FX2D.draw(X,'SHELL',FX2D.frame('SHELL',age),px,py,p.w/30,Math.atan2(p.vy||0,p.vx||dir),false);
+    else if(k==='can')FX2D.draw(X,'CANISTER',0,px,py,p.w/34,age*0.18*dir,false);
+    else{const nm=FX2D.get('BOLT',col);FX2D.draw(X,nm,FX2D.frame(nm,age),px,py,Math.max(0.45,p.w/54),Math.atan2(p.vy||0,p.vx||dir),false);}}
+  for(const [p,m] of FX2M)if(m.gen!==gen){FX2M.delete(p);fx2Impact(m);}
+  X.restore();}
+// 1202 FX FIX: a beam's hard bands, drawn BEFORE the suits (so a fighter in the beam is never painted over); its muzzle
+// star and tip star stay on top in drawProjs2.
+function fx2Jet(p,m){const o=p.owner,dir=p.vx<0?-1:1,age=frame-m.born,nm='WJET:'+m.pn;
+  // 1202 FX FIX: the jet's tail never trails back over the shooter: clipped at the shooter's front edge (head not out yet = not drawn)
+  const big=o.bigT>0?2:1,ed=o.x+dir*o.c.hurt[0]*big*0.9,out=(p.x-ed)*dir,tl=150*m.sc;
+  // 1202 (PC 201): the jet leaves from the ARM, not the shins. The head stays on the hitbox (p.x, p.y); the tail is aimed back
+  // up at the drawn fist (FX2_JETARM = the fist's height as a share of the drawn height), so the water angles down from the arm
+  // to its line and flattens as it travels. Render only.
+  const fa=FX2_JETARM[o.id];let rot=0,top=p.y-60*m.sc,hh=120*m.sc;
+  if(fa){const ay=o.y-fa*o.c.hurt[1]*1.12*big,dx=Math.max(24,(p.x-ed)*dir+10),a=Math.atan2(p.y-ay,dx)*Math.min(1,tl/Math.max(tl,dx*0.9));rot=dir>0?a:-a;top=Math.min(top,ay-40*m.sc);hh=p.y+60*m.sc-top;}
+  if(out>=tl&&!fa)FX2D.draw(X,nm,FX2D.frame(nm,age),p.x,p.y,m.sc,0,dir<0);
+  else if(out>0){X.save();X.beginPath();X.rect(dir>0?ed:ed-out-tl,top,out+tl,hh);X.clip();FX2D.draw(X,nm,FX2D.frame(nm,age),p.x,p.y,m.sc,rot,dir<0);X.restore();}}
+const FX2_JETARM={funadama:0.55,undertow:0.62};   // 1202: the fist's height on the jet moves (WATER JET / TIDAL DRUM, BLACK WATER / RIP CURRENT), measured off PC 201's 3x crops
+// before the suits: water jets (a fighter in the jet is never painted over; the shooter's body hides the jet's root) + beam bands
+function drawUnder2(E){for(const p of E.projs){const m=!p.pick&&FX2M.get(p);if(m&&m.k==='water')fx2Jet(p,m);}drawBeams2(E);}
+function drawBeams2(E){let on=0;const fl=(frame>>1)&1;
+  for(const p of E.projs){if(!p.beam||p.pick)continue;if(!on){X.save();X.globalCompositeOperation='lighter';on=1;}const col=String(p.col||'#fff').toLowerCase(),o=p.owner,x0=o.x+o.face*60*o.c.size;
+    if(p.y0!=null&&Math.abs(p.y0-p.y)>20)for(const b of [[p.h*0.75+fl*5,col,0.45],[p.h*0.38,col,0.95],[6+fl*2,'#fff',1]]){X.globalAlpha=b[2];X.strokeStyle=b[1];X.lineWidth=b[0];X.lineCap='butt';X.beginPath();X.moveTo(x0,p.y0);X.lineTo(p.x,p.y);X.stroke();}
+    else{const xa=Math.min(x0,p.x),len=Math.abs(p.x-x0)+p.w/2;for(const b of [[p.h*0.9+fl*6,col,0.4],[p.h*0.46,col,0.95],[8+fl*3,'#fff',1]]){X.globalAlpha=b[2];X.fillStyle=b[1];X.fillRect(xa,p.y-b[0]/2,len,b[0]);}}}   // hard bands, no gradient
+  if(on)X.restore();}
+function drawZones2(E){const gen=++FX2ZG;X.save();X.globalCompositeOperation='source-over';
+  for(const z of E.zones){const col=String(z.col||'#fff').toLowerCase();let m=FX2Z.get(z);
+    if(!m){m={born:frame,tall:z.tall,follow:z.follow,face:z.owner?z.owner.face:1,pn:col==='#0e6a74'?'teal':'blue'};FX2Z.set(z,m);if(z.tall)FX2D.spawn('SPLASH:'+m.pn,z.x,GROUND,{sc:z.w/60});}
+    m.gen=gen;m.x=z.x;m.w=z.w;const age=frame-m.born,a=clamp(z.life/12,0,1),grow=clamp(z.t/8,0,1);
+    if(z.tall){const e=grow*(2-grow),sx=z.w/40,sy=0.8*e*(0.35+0.65*a);   // the column rises in 8 ticks, sinks over its last 12
+      FX2D.draw(X,'SPOUT:'+m.pn,FX2D.frame('SPOUT:'+m.pn,age),z.x,GROUND+2,sx,0,(age>>4)&1,1,sy);
+      for(const y of E.zones)if(y.follow&&Math.abs(y.x-z.x)<y.w+z.w&&fx2Every('sz',5))FX2D.spawn('STEAM',(y.x+z.x)/2,GROUND-140,{sc:1.1,vy:-1.3});}
+    else if(z.follow){const face=m.face,K=Math.max(3,Math.min(6,Math.round(z.w/22))),s=(z.w/95)*0.78*(0.4+0.6*grow);
+      for(let j=0;j<K;j++){const u=j/(K-1),x=z.x+face*(u*2-1)*z.w*0.85,y=GROUND-92+Math.sin(j*1.7)*10;
+        FX2D.draw(X,'FIRE',FX2D.frame('FIRE',age+j*5),x,y,s*(0.75+0.45*Math.sin(u*Math.PI)),face*0.6,face<0,a);}
+      if(fx2Every('fl'+(z.owner?z.owner.side:0),6))FX2D.spawn('SMOKE',z.x+face*z.w*0.7,GROUND-175,{sc:0.7,vy:-0.9,vx:face*0.5,fl:face<0});}
+    else{const nm=col==='#9bff5b'||col==='#caa01a'?'TOXIC':'SMOKE',S=FX2D.SETS[nm],L=S.f.length*S.hold,K=Math.max(4,Math.min(9,Math.round(z.w/26))),sc=Math.min(1.8,0.6+z.w/120);
+      for(let j=0;j<K;j++){const ag=(age+j*Math.floor(L/K))%L,x=z.x+(((j*37)%100)/50-1)*z.w*0.8;FX2D.draw(X,nm,(ag/S.hold)|0,x,GROUND-24-ag*0.6*sc,sc,0,j&1,0.9*a*grow);}}}
+  for(const [z,m] of FX2Z)if(m.gen!==gen){FX2Z.delete(z);
+    if(m.tall){FX2D.spawn('SPLASH:'+m.pn,m.x,GROUND,{sc:m.w/48});FX2D.spawn('DROPS:'+m.pn,m.x,GROUND-30,{sc:m.w/56});}
+    else if(m.follow)FX2D.spawn('SMOKE',m.x+m.face*m.w*0.5,GROUND-140,{sc:0.9,vy:-0.8});}
+  X.restore();}
+// the eye + orb glows: the same gradients, baked once per colour / flare step instead of built every frame
+const EYEB=new Map();let ORB_S=null;
+function eyeSprite(c,fl){const q=Math.round(fl*20)/20,key=c+'|'+q;let s=EYEB.get(key);if(s)return s;s=document.createElement('canvas');s.width=s.height=96;const g=s.getContext('2d'),R=48;
+  const gr=g.createRadialGradient(R,R,0,R,R,R);gr.addColorStop(0,'rgba(255,255,255,'+Math.min(1,0.8+0.2*q)+')');gr.addColorStop(Math.min(0.6,0.2+0.15*q),'rgba('+c+',0.95)');gr.addColorStop(0.55,'rgba('+c+',0.3)');gr.addColorStop(1,'rgba('+c+',0)');
+  g.fillStyle=gr;g.fillRect(0,0,96,96);if(EYEB.size>200)EYEB.clear();EYEB.set(key,s);return s;}
+function orbSprite(){if(ORB_S)return ORB_S;const s=ORB_S=document.createElement('canvas');s.width=s.height=128;const g=s.getContext('2d'),gg=g.createRadialGradient(64,64,2,64,64,64);
+  gg.addColorStop(0,'rgba(240,200,255,.95)');gg.addColorStop(1,'rgba(177,75,255,0)');g.fillStyle=gg;g.fillRect(0,0,128,128);return s;}
 
 /* ---- training overlay: hitboxes ---- */
 function drawBoxes(E){X.save();X.lineWidth=1.5;
@@ -697,6 +1197,8 @@ function drawBoxes(E){X.save();X.lineWidth=1.5;
     X.fillStyle='#fff';X.fillRect(f.x-1,f.y-6,2,6);
     if(F.isGiant(f)&&f.c.weak){const hw=f.c.hurt[0]*(f.bigT>0?2:1),Hh=F.heightOf(f);for(const w of f.c.weak){const xa=f.x+f.face*w.x[0]*hw,xb=f.x+f.face*w.x[1]*hw;X.strokeStyle=w.orb&&!f.orbLit?'rgba(255,210,74,.25)':'rgba(255,210,74,.95)';X.setLineDash([3,3]);X.strokeRect(Math.min(xa,xb),f.y-w.y[1]*Hh,Math.abs(xb-xa),(w.y[1]-w.y[0])*Hh);X.setLineDash([]);txt(w.part,Math.min(xa,xb)+2,f.y-w.y[1]*Hh+10,'#ffd24a',8,true);}}}
   for(const p of E.projs){const b=F.projBox(p);X.strokeStyle='rgba(255,60,60,.95)';X.strokeRect(b.x0,b.y0,b.x1-b.x0,b.y1-b.y0);}
+  if(E.crews&&F.crewBox)for(const c of E.crews){const b=F.crewBox(c),act=c.ph==='slam'&&c.t<c.t0+c.C.ac&&!c.hit;X.strokeStyle=act?'rgba(255,60,60,.95)':'rgba(255,60,60,.3)';X.strokeRect(b.x0,b.y0,b.x1-b.x0,b.y1-b.y0);}   // 182: the crew drop's slam
+  for(const f of E.f){const m=f.move;if(m&&m.kind==='pound'&&f.sf>m.su&&f.sf<=m.su+m.ac){const R=F.poundR(f)*(f.sf-m.su)/m.ac;X.strokeStyle='rgba(255,60,60,.95)';X.strokeRect(f.x-R,GROUND-60,R*2,65);}}
   for(const z of E.zones){X.strokeStyle='rgba(255,140,60,.8)';X.setLineDash([4,4]);X.strokeRect(z.x-z.w,z.tall?GROUND-330:GROUND-200,z.w*2,z.tall?335:205);X.setLineDash([]);}
   X.restore();}
 
@@ -745,7 +1247,7 @@ function drawTraining(E){
   const p=E.f[0],o=E.f[1];
   X.save();X.translate(W-252,0);
   X.fillStyle='rgba(5,7,13,.72)';X.fillRect(10,78,232,TR.fd?150:60);X.strokeStyle='#2a3344';X.strokeRect(10.5,78.5,231,TR.fd?149:59);
-  txt('TRAINING',20,96,'#7fd0ff',13,true);txt('DUMMY '+TR.dummy.toUpperCase()+' [T] · BOXES [TAB] · RESET [R]',20,112,'#9fb0bd',9);
+  txt('TRAINING',20,96,'#7fd0ff',13,true);if(DEVLOCAL&&ST.on)txt('STAGE STATE '+ST.n+' [1 2 3]',130,96,'#ffb070',10,true);txt('DUMMY '+TR.dummy.toUpperCase()+' [T] · BOXES [TAB] · RESET [R]',20,112,'#9fb0bd',9);
   const lc=E.lastCombo&&E.lastCombo.side===0?E.lastCombo:null;txt('LAST COMBO '+(lc?lc.n+' hits / '+lc.dmg:'—')+'   BEST '+E.comboMax[0],20,128,'#ffd24a',11);
   if(TR.fd){const m=p.move||TR.last;if(p.move)TR.last={mv:p.move,key:p.mkey};const L=TR.last;
     if(L){const fd=F.frameData(L.mv);txt((L.mv.name||L.key)+' ('+L.key+')',20,148,'#fff',12,true);
@@ -759,6 +1261,16 @@ function logInput(E,inp){const b=E.buf[0],d=b.last;let s=ARW[d]||'';for(const k 
 TR.prevIn={};
 
 /* ============================ SCREENS ============================ */
+// 1202 THE BLACKSITE mark: a stencilled plate between two hazard bands, square-cut, in the title's own orange-on-black (render-only)
+function drawBlackMark(cx,cy,k,sub){X.save();X.translate(cx,cy);X.scale(k,k);const w=300,h=46;
+  X.fillStyle='rgba(6,3,4,.86)';X.fillRect(-w/2,-h/2,w,h);
+  for(const yy of [-h/2-9,h/2+1]){X.save();X.beginPath();X.rect(-w/2,yy,w,8);X.clip();X.fillStyle='#1a0e08';X.fillRect(-w/2,yy,w,8);X.fillStyle='#ff7a3a';
+    for(let x=-w/2-16;x<w/2+16;x+=16){X.beginPath();X.moveTo(x,yy+8);X.lineTo(x+8,yy);X.lineTo(x+14,yy);X.lineTo(x+6,yy+8);X.closePath();X.fill();}X.restore();}
+  X.strokeStyle='#ff7a3a';X.lineWidth=2;X.strokeRect(-w/2+4,-h/2+4,w-8,h-8);
+  const fl=.5+.5*Math.sin(frame/40);X.save();X.globalCompositeOperation='lighter';X.globalAlpha=.10+.10*fl;for(const [dx,dy] of [[-2,0],[2,0],[0,-2],[0,2]])txt('BLACKSITE',dx,12+dy,'#ff3a1a',34,true,'center');X.restore();
+  txt('BLACKSITE',0,12,'#ff7a3a',34,true,'center');
+  if(sub)txt('EVERY SUIT · EVERY STAGE · NOTHING SAVED',0,h/2+24,'#e9d6c4',11,true,'center');
+  X.restore();}
 function drawBoot(){const a=Math.min(1,bootT/30)*Math.min(1,(170-bootT)/30);X.fillStyle='#000';X.fillRect(0,0,W,H);X.globalAlpha=Math.max(0,a);
   txt('ANDERS & PARTNERS LLC  PRESENTS',W/2,H/2-58,'#48505e',13,false,'center');txt('CASTLE KILLSCREEN',W/2,H/2,'#7fd0ff',40,true,'center');
   X.fillStyle='#ff5bc8';X.fillRect(W/2-190,H/2+16,380*Math.min(1,bootT/90),3);txt('A CASTLE KILLSCREEN TITLE',W/2,H/2+44,'#9fb0bd',12,false,'center');X.globalAlpha=1;}
@@ -779,38 +1291,40 @@ function drawTitle(){drawStage('ishtar',null);   // Joe 1130: no suits, no tagli
   txt('FOG AND FIRE',W/2,160,'#ff7a3a',64,true,'center');
   const fl=.5+.5*Math.sin(frame/90);X.save();X.globalCompositeOperation='lighter';g=X.createLinearGradient(0,0,W,0);g.addColorStop(0,'rgba(255,90,40,0)');g.addColorStop(.5,'rgba(255,186,130,'+(.28*fl)+')');g.addColorStop(1,'rgba(255,90,40,0)');X.fillStyle=g;X.fillRect(0,143,W,2);X.restore();   // title flare
   txt('THE LUNAR PACT',W/2,198,'#e9d6c4',20,true,'center');
-  if(MODERN)txt('MODERN CONTROLS · SPECIAL + direction · hold RB / SPACE = ENHANCED · mash LIGHT = AUTO-COMBO',W/2,232,'#ffb347',12,false,'center');
+  if(BLACKSITE)drawBlackMark(W/2,372,1,true);   // 1202: the jailbreak cab's title
+  if(MODERN)txt('MODERN CONTROLS · SPECIAL + direction · hold RB / SPACE = ENHANCED'+(ENH?' (spends '+(ENH>=50?'half':'a quarter')+' of the SUPER bar)':'')+' · mash LIGHT = AUTO-COMBO',W/2,232,'#ffb347',12,false,'center');
   if((frame>>5)%2)txt('PRESS START',W/2,300,'#ffb347',22,true,'center');
   txt('Created by Joseph Coleman, Claude, ChatGPT, and Blender · Castle Killscreen · Anders & Partners',W/2,H-38,'#8a7468',11,false,'center');   // house credit line (PC Order 35)
   txt('see it with your own two eyes',W/2,H-18,'#4e3c36',11,false,'center');}
 function drawMenu(){drawStage('pod19',null);X.fillStyle='rgba(5,7,13,.72)';X.fillRect(0,0,W,H);
   txt('FOG AND FIRE',W/2,70,'#ff7a3a',34,true,'center');txt('MAIN MENU',W/2,98,'#9fb0bd',13,false,'center');
+  if(BLACKSITE)drawBlackMark(118,44,0.62,false);
   for(let i=0;i<MENU.length;i++){const s=i===menuI;txt((s?'▶ ':'')+MENU[i]+(s?' ◀':''),W/2,138+i*31,s?'#ffd24a':'#cfd6e0',s?19:16,s,'center');}
   txt('CPU: ◀ '+DIFFS[diff]+' ▶',W/2,138+MENU.length*31+4,MENU[menuI]&&!/MOVE|SQUAD|HOW/.test(MENU[menuI])?'#7fd0ff':'#48505e',13,true,'center');
   const d={'ARCADE':'Eight duels: Pod 19 bouts, the Great Ones at THE EXIT, then Kyle.','VERSUS CPU':'You against the CPU. Best of three.','VERSUS 2P':'Two players, one keyboard or two pads.','TRAINING':'Hitboxes, frame data, a dummy that never dies.','TAG 2 v 2':'Two suits a side. TAG (Y / M / RB) swaps your point; ASSIST (H / G / LT) calls the bench in for one move. KO the whole team.','TAG 3 v 3':'Three suits a side. The bench heals some red hull. One meter per team.','BOSS RAID — MORNINGSTAR':'Three suits against the giant: break its CHEST ORB, JETS, HIP JOINT and bring it to a knee.','MOVE LIST':'Every suit’s inputs, its super and its OBLITERATION.','SQUAD WAVES (BONUS)':'The old squad wave game (co-op PvE).','HOW TO PLAY':'Buttons and the system.'}[MENU[menuI]];
   txt(d,W/2,H-40,'#9fb0bd',12,false,'center');}
 function drawSelect(){drawStage('crawler',null);X.fillStyle='rgba(5,7,13,.62)';X.fillRect(0,0,W,H);
-  const ids=F.ROSTER,two=mode==='versus2p',title={arcade:'ARCADE — CHOOSE YOUR SUIT',versus:sel.who?'CHOOSE THE CPU’S SUIT':'VERSUS CPU — CHOOSE YOUR SUIT',versus2p:'VERSUS — BOTH PLAYERS CHOOSE',training:sel.who?'CHOOSE THE DUMMY':'TRAINING — CHOOSE YOUR SUIT',tag:(sel.who?'CHOOSE THE CPU’S TEAM':'TAG '+sel.size+' v '+sel.size+' — CHOOSE YOUR TEAM')+' ('+(sel.team[sel.who].length+1)+'/'+sel.size+')',raid:'BOSS RAID — CHOOSE '+sel.size+' SUITS AGAINST MORNINGSTAR ('+Math.min(sel.size,sel.team[0].length+1)+'/'+sel.size+')'}[mode];
-  txt(title,W/2,36,'#cfd6e0',18,true,'center');
-  const tw=96,th=86,gx=W/2-GRID_COLS*tw/2,gy=330;
+  const ids=SEL_IDS(),two=mode==='versus2p',title={arcade:'ARCADE — CHOOSE YOUR SUIT',versus:sel.who?'CHOOSE THE CPU’S SUIT':'VERSUS CPU — CHOOSE YOUR SUIT',versus2p:'VERSUS — BOTH PLAYERS CHOOSE',training:sel.who?'CHOOSE THE DUMMY':'TRAINING — CHOOSE YOUR SUIT',tag:(sel.who?'CHOOSE THE CPU’S TEAM':'TAG '+sel.size+' v '+sel.size+' — CHOOSE YOUR TEAM')+' ('+(sel.team[sel.who].length+1)+'/'+sel.size+')',raid:'BOSS RAID — CHOOSE '+sel.size+' SUITS AGAINST MORNINGSTAR ('+Math.min(sel.size,sel.team[0].length+1)+'/'+sel.size+')'}[mode];
+  txt(title,W/2,36,'#cfd6e0',18,true,'center');if(BLACKSITE)drawBlackMark(86,26,0.45,false);   // 1202: top left, clear of the title and the previews
+  const tw=96,th=Math.min(86,((H-22-330)/Math.ceil(ids.length/GRID_COLS))|0),gx=W/2-GRID_COLS*tw/2,gy=330;   // 1203: a 3rd row (BLACKSITE's TEARS tiles) fits above the help line
   for(let i=0;i<ids.length;i++){const cx=gx+(i%GRID_COLS)*tw+(i>=GRID_COLS?tw/2:0),cy=gy+((i/GRID_COLS)|0)*th,id=ids[i],lk=locked(id),c=F.CHARS[id];
     X.fillStyle=lk?'#0b0e16':'#121826';X.fillRect(cx+2,cy+2,tw-4,th-4);
     X.save();X.beginPath();X.rect(cx+2,cy+2,tw-4,th-4);X.clip();if(!lk)drawSized(id,'idle_0',cx+tw/2,cy+th-15,1,th-21,{});else txt('?',cx+tw/2,cy+56,'#2a3344',40,true,'center');X.restore();
-    txt(lk?'LOCKED':c.name,cx+tw/2,cy+th-4,lk?'#2a3344':'#9fb0bd',9,true,'center');
+    txt(lk?'LOCKED':c.short||c.name,cx+tw/2,cy+th-4,lk?'#2a3344':'#9fb0bd',9,true,'center');
     for(let s=0;s<2;s++){if(sel.cur[s]!==i)continue;if(!two&&s!==sel.who)continue;X.strokeStyle=s?'#ff5b6b':'#4b9bff';X.lineWidth=3;X.strokeRect(cx+2+s*3,cy+2+s*3,tw-4-s*6,th-4-s*6);txt(s?'P2':'P1',cx+(s?tw-8:8),cy+16,s?'#ff5b6b':'#4b9bff',11,true,s?'right':'left');}}
   // previews
   for(let s=0;s<2;s++){const id=sel.pick[s]||((two||s===sel.who||(s===1&&sel.who===1))?ids[sel.cur[s]]:null);if(!id||(!two&&s===1&&sel.who===0&&!sel.pick[1]))continue;if(locked(id))continue;
     const c=F.CHARS[id],x=s?W-170:170;const oid=sel.pick[1-s]||((two||1-s===sel.who)?ids[sel.cur[1-s]]:null),msk=SKIN_NONE[id]?[0,0]:mirrorSkins(s?oid:id,s?id:oid);
     drawSized(id,(sel.pick[s]?'spec_4':'idle_'+(((frame/8)|0)%4)),x,300,s?-1:1,252,{skin:msk[s]});   // the giant stands 252 px (feet 300, head clear of the title)
-    if(oid===id&&!SKIN_NONE[id])txt(msk[s]?'ALT PAINT':'SHIPPED PAINT',x,330,'#ffb347',10,true,'center');
+    if((oid===id||(BLACKSITE&&msk[s]))&&!SKIN_NONE[id])txt(msk[s]?'ALT PAINT':'SHIPPED PAINT',x,330,'#ffb347',10,true,'center');
     txt(c.name,s?W-30:30,78,c.color,24,true,s?'right':'left');txt(c.pilot+' · '+c.style,s?W-30:30,98,'#9fb0bd',11,false,s?'right':'left');
     const stat=[['HULL',c.hp/1300],['POWER',c.dmgk/1.2],['SPEED',c.walk/3.6],['REACH',c.reach/1.25]];
     for(let k=0;k<4;k++){const yy=116+k*14,x0=s?W-30-160:30;txt(stat[k][0],s?W-30-166:30,yy+7,'#48505e',9,false,s?'right':'left');X.fillStyle='#1a1f2b';X.fillRect(s?x0:x0+48,yy,110,8);X.fillStyle=c.color;X.fillRect(s?x0:x0+48,yy,110*clamp(stat[k][1],0,1),8);}
     if(sel.pick[s])txt(two?'READY':'✓',s?W-30:30,186,'#4ade80',14,true,s?'right':'left');}
   if(sel.size)for(let s=0;s<2;s++){const T=sel.team[s];for(let k=0;k<(s===1&&mode==='raid'?1:sel.size);k++){const bx=s?W-30-(k+1)*44:30+k*44,by=200;X.fillStyle='rgba(0,0,0,.6)';X.fillRect(bx,by,40,40);X.strokeStyle=s?'#ff5b6b':'#4b9bff';X.strokeRect(bx+0.5,by+0.5,39,39);
       if(T[k]){X.save();X.beginPath();X.rect(bx,by,40,40);X.clip();drawSized(T[k],'idle_0',bx+20,by+38,s?-1:1,34,{});X.restore();}}}
-  if(sel.step===2){X.fillStyle='rgba(0,0,0,.8)';X.fillRect(W/2-240,200,480,96);const t=sel.stage<0?null:F.STAGES[sel.stage];
-    txt('STAGE',W/2,226,'#9fb0bd',12,true,'center');txt('◀ '+(t?STAGE_INFO[t].name:'RANDOM')+' ▶',W/2,256,'#ffd24a',22,true,'center');txt(t?STAGE_INFO[t].sub:'pick for me',W/2,280,'#9fb0bd',11,false,'center');}
+  if(sel.step===2){X.fillStyle='rgba(0,0,0,.8)';X.fillRect(W/2-240,200,480,96);const e=sel.stage<0?null:SEL_ST[sel.stage],t=e&&e.id;
+    txt('STAGE'+(BLACKSITE?'  '+(sel.stage+2)+' / '+(SEL_ST.length+1):''),W/2,226,'#9fb0bd',12,true,'center');txt('◀ '+(t?e.name||STAGE_INFO[t].name:'RANDOM')+' ▶',W/2,256,'#ffd24a',22,true,'center');txt(t?e.sub||STAGE_INFO[t].sub:'pick for me',W/2,280,'#9fb0bd',11,false,'center');}
   txt(two?'P1: WASD + J pick · P2: ARROWS + NUMPAD 1 / ENTER pick · ESC back':'ARROWS/WASD move · ENTER/J pick · Q random · ESC back'+(mode==='versus'||mode==='training'?' · CPU '+DIFFS[diff]:''),W/2,H-8,'#48505e',11,false,'center');}
 function drawVS(){const r=F.LADDER[ARC.rung],foe=arcFoe(),a=F.CHARS[ARC.suit],b=F.CHARS[foe];drawStage(r.stage,null);X.fillStyle='rgba(5,7,13,.5)';X.fillRect(0,0,W,H);
   txt('DUEL '+(ARC.rung+1)+' / '+F.LADDER.length,W/2,60,'#9fb0bd',14,true,'center');txt(r.title,W/2,92,'#ff7a3a',26,true,'center');txt(r.sub,W/2,118,'#cfd6e0',13,false,'center');
@@ -838,7 +1352,7 @@ const ML_CAP=404,ML_Y=92;
 /*@ml-pager*/
 function mlPages(rows,cap){const pages=[];let pg=[],h=0,last='';
   const brk=()=>{if(pg.length)pages.push(pg);pg=[];h=0;};
-  for(const r of rows){const rh=r.group==='OBLITERATION'?84:r.note||r.alt?40:26,hdr=r.group!==last||!pg.length;
+  for(const r of rows){const rh=r.group==='OBLITERATION'?84:r.line?76:r.note||r.alt?40:26,hdr=r.group!==last||!pg.length;
     if(h+(hdr?24:0)+rh>cap)brk();
     if(r.group!==last||!pg.length){pg.push({hdr:r.group,cont:r.group===last,h:24});h+=24;last=r.group;}
     pg.push({row:r,h:rh});h+=rh;}
@@ -851,7 +1365,7 @@ function drawMovelist(){X.fillStyle='#05070d';X.fillRect(0,0,W,H);const c=F.CHAR
   if(mlPage>=pages.length)mlPage=pages.length-1;const pg=pages[Math.max(0,mlPage)]||[];
   const ids=mlFrom==='pause'&&M?fightIds():F.ROSTER;
   // left: the suit
-  X.fillStyle='#0b0f18';X.fillRect(0,0,262,H);drawCell(mlId,'spec_'+(((frame/9)|0)%7),132,372,1,1.05*Math.min(1,180/c.hurt[1]),{});
+  X.fillStyle='#0b0f18';X.fillRect(0,0,262,H);X.save();X.beginPath();X.rect(0,108,262,H-108);X.clip();drawSized(mlId,'spec_'+(((frame/9)|0)%7),132,372,1,250,{});X.restore();   // ORDER 158: true size class (a06859f rule): the giant stands 250 px, the rest by sqrt(height / tallest), feet on one line
   txt('◀',16,44,'#7fd0ff',24,true);txt('▶',246,44,'#7fd0ff',24,true,'right');txt(fit_(c.name,22,190,true),131,44,c.color,22,true,'center');
   txt(fit_(c.pilot,13,236),131,66,'#cfd6e0',13,true,'center');txt(fit_(c.style,12,236),131,84,'#9fb0bd',12,false,'center');
   txt((c.cls||'SUIT')+' · hull '+c.hp,131,102,'#6a7487',12,false,'center');
@@ -877,6 +1391,7 @@ function drawMovelist(){X.fillStyle='#05070d';X.fillRect(0,0,W,H);const c=F.CHAR
     if(ob){txt(fit_('range '+F.BAND_TXT[r.range]+' · after the deciding KO',13,XF-X0-12),X0+12,y+38,'#ff9b5b',13,false);
       const L=wrap_(r.line||'',13,XF-X0-12);for(let i=0;i<Math.min(2,L.length);i++)txt(i===1&&L.length>2?fit_(L[1]+' '+L.slice(2).join(' '),13,XF-X0-12):L[i],X0+12,y+56+i*17,'#9fb0bd',13,false);}
     else if(note)txt(fit_(note,13,XF-X0-12),X0+12,y+36,'#7a8494',13,false);
+    if(!ob&&r.line){const L=wrap_(r.line,13,XF-X0-12);for(let i=0;i<Math.min(2,L.length);i++)txt(i===1&&L.length>2?fit_(L.slice(1).join(' '),13,XF-X0-12):L[i],X0+12,y+53+i*16,'#9fb0bd',13,false);}   // 173: the move's story line
     y+=it.h;}
   // page / suit hints (tap targets on a phone: ◀ ▶ on the left panel, ▲ ▼ here, BACK top right)
   if(mlPage>0)txt('▲',(X0+XF)/2,ML_Y-4,'#7fd0ff',16,true,'center');if(mlPage<pages.length-1)txt('▼ more',(X0+XF)/2,H-30,'#7fd0ff',14,true,'center');
@@ -901,35 +1416,56 @@ function drawPause(){X.fillStyle='rgba(5,7,13,.74)';X.fillRect(0,0,W,H);txt('PAU
    the sim's fixed sequence clock E.oblit.st), the loser comes apart on its destroyed_* drawings, and the title card
    reads OBLITERATION + the finisher's name + the winner's line. New oblit_0..6 drawings are used when the atlas has
    them (FRAMES-52); until then the winner plays its spec_0..6 set under a gold flash. */
+// HEAVY LIFT: the winner's drawn rise (drawSuit) — the jet flames ride it (1202 FX FIX: they stayed on the floor)
+function obOrbDy(st){return st>=20&&st<54?-Math.min(140,(st-20)*10)+(st>44?(st-44)*14:0):0;}   // TO AND FRO: up on the wing-jets, down (the orb rides it)
+// the drawn feet of a fighter (world y): its drawn anchor + the lowest opaque row of its drawing (1x cell alpha, read once
+// per cell and cached; a sheet that can't be read (file://) = the anchor)
+const CELLFOOT=new Map();
+function cellFoot(id,name){const L=LOOK[id]||LOOK.sandtrap,A=FAF_ATLAS[L.sid];if(!A)return 0;const nm=cellName(A,name),key=L.sid+'|'+nm;let v=CELLFOOT.get(key);if(v!=null)return v;
+  const fr=A.frames[nm],im=sheet(L.sid,'color',fr[2]||0);if(!im._ok)return 0;v=0;
+  try{const cw=A.cell[0],ch=A.cell[1],c=document.createElement('canvas');c.width=cw;c.height=ch;const g=c.getContext('2d');g.drawImage(im,fr[0]*cw,fr[1]*ch,cw,ch,0,0,cw,ch);const d=g.getImageData(0,0,cw,ch).data;
+    let y=ch-1;for(;y>0;y--){let hit=false;for(let x=0;x<cw;x++)if(d[(y*cw+x)*4+3]>=128){hit=true;break;}if(hit)break;}v=y-A.anchor[1];}catch(e){v=0;}
+  CELLFOOT.set(key,v);return v;}
+function drawnFeet(f){const d=rmem(f).drawn;if(!d)return f.y;return d.y+cellFoot(f.id,d.name)*d.k*sk(f.id)*d.sy;}
+function obLiftDy(st){return -Math.min(220,(st-24)*8)+(st>F.OB_HIT-8?(st-(F.OB_HIT-8))*30:0);}
 function drawOblitWorld(E){const O=E.oblit;if(!O)return;const w=E.f[O.side],o=E.f[1-O.side];
   const oh=F.heightOf(o),cx=o.x,cy=o.y-oh*0.55,wx=w.x+w.face*w.c.hurt[0]*0.6,wy=w.y-F.heightOf(w)*0.6,col=w.c.color,st=O.st,t=frame;
   const beam=(x0,y0,x1,y1,c,wd,a)=>{X.globalAlpha=a;X.strokeStyle=c;X.lineWidth=wd;X.beginPath();X.moveTo(x0,y0);X.lineTo(x1,y1);X.stroke();};
   X.save();X.globalCompositeOperation='lighter';
   if(o.state==='dazed'){for(let i=0;i<5;i++){const a=t*0.08+i*1.2566;X.fillStyle=i%2?'#ffd24a':'#fff';X.globalAlpha=0.8;X.beginPath();X.arc(o.x+Math.cos(a)*o.c.hurt[0]*0.7,o.y-oh-12+Math.sin(a)*8,3.5,0,7);X.fill();}}
-  if(O.ph==='seq'&&st<F.OB_HIT){const k=Math.min(1,st/F.OB_HIT);
+  if(O.ph==='seq'&&st<(O.hit||F.OB_HIT)){const k=Math.min(1,st/(O.hit||F.OB_HIT));
     X.globalAlpha=0.5+0.3*Math.sin(t*0.4);X.strokeStyle=col;X.lineWidth=2;X.beginPath();X.arc(w.x,w.y-F.heightOf(w)*0.5,F.heightOf(w)*(0.55+0.1*Math.sin(t*0.3)),0,7);X.stroke();
     switch(O.fx){
       case 'drill':for(let i=0;i<10;i++){const a=t*0.5+i*0.63,rr=10+i*4;X.globalAlpha=0.7;X.fillStyle=i%2?col:'#fff';X.beginPath();X.arc(cx-o.face*o.c.hurt[0]*0.4+Math.cos(a)*rr*0.4,cy+Math.sin(a)*rr,3,0,7);X.fill();}
         if(st>54)beam(cx-o.face*o.c.hurt[0],cy,cx+o.face*o.c.hurt[0]*1.4,cy,'#fff',4,0.8);break;
-      case 'fire':for(let i=0;i<18;i++){const ph=(t*0.07+i*0.37)%1;X.globalAlpha=Math.min(1,(1-ph)*0.55*k*1.6);X.fillStyle=i%3?'#ff7a1a':'#ffd24a';X.beginPath();X.arc(cx+Math.sin(i*2.1+t*0.1)*o.c.hurt[0]*1.1,o.y-ph*oh*1.3,10+ph*26,0,7);X.fill();}
+      case 'fire':if(FX2){X.globalCompositeOperation='source-over';for(let i=0;i<6;i++){const u=i/5;FX2D.draw(X,'FIRE',FX2D.frame('FIRE',t+i*5),cx+(u*2-1)*o.c.hurt[0]*1.1,o.y+4,(0.8+0.5*Math.sin(u*Math.PI))*Math.max(0.3,k)*oh/200,0,i&1);}
+          if(fx2Every('obf',7))FX2D.spawn('SMOKE',cx+(Math.random()-0.5)*o.c.hurt[0]*1.6,o.y-oh*(0.75+0.3*k),{sc:0.9+0.6*k,vy:-1.1});X.globalCompositeOperation='lighter';}
+        else for(let i=0;i<18;i++){const ph=(t*0.07+i*0.37)%1;X.globalAlpha=Math.min(1,(1-ph)*0.55*k*1.6);X.fillStyle=i%3?'#ff7a1a':'#ffd24a';X.beginPath();X.arc(cx+Math.sin(i*2.1+t*0.1)*o.c.hurt[0]*1.1,o.y-ph*oh*1.3,10+ph*26,0,7);X.fill();}
         if(st>54){X.globalAlpha=0.7;X.strokeStyle='#cfe6ff';X.lineWidth=3;X.beginPath();X.ellipse(cx,o.y,o.c.hurt[0]*2.2,oh*1.2*Math.min(1,(st-54)/24),0,Math.PI,0);X.stroke();}break;   // the emergency Atmodome closes
       case 'vortex':for(let i=0;i<6;i++){const a=t*0.12+i*1.047,rx=o.c.hurt[0]*1.6,ry=oh*0.5,px=cx+Math.cos(a)*rx,py=cy+Math.sin(a)*ry*0.6;
           X.globalAlpha=0.8;X.fillStyle='#7fd0ff';X.beginPath();X.arc(px,py,7,0,7);X.fill();if(i<2)beam(wx,wy,px,py,col,2,0.5);}
         X.globalAlpha=0.35;X.strokeStyle='#3affe0';X.lineWidth=3;for(let j=0;j<3;j++){X.beginPath();X.ellipse(cx,cy,o.c.hurt[0]*(1.2+j*0.4),oh*0.15+j*10,0,0,7);X.stroke();}break;
-      case 'lift':if(st>=24)for(let i=0;i<6;i++){X.globalAlpha=0.6;X.fillStyle=i%2?'#ffd24a':'#ff7a1a';X.beginPath();X.arc(w.x+(i-2.5)*8,w.y+18+((t*7+i*5)%14),6,0,7);X.fill();}break;
+      case 'lift':if(st>=24&&FX2){const jy=drawnFeet(w)-4,jl=Math.min(0.42,(GROUND-jy)/140);if(jy>CAM.y0-10&&jl>0.06){X.globalCompositeOperation='source-over';for(let i=0;i<2;i++)FX2D.draw(X,'FIRE',FX2D.frame('FIRE',t+i*3),w.x+(i-0.5)*22,jy,0.42,Math.PI,!!i,1,jl);X.globalCompositeOperation='lighter';}}   // 1202 FX FIX: under her drawn feet; none once she is out of the view
+        else if(st>=24)for(let i=0;i<6;i++){X.globalAlpha=0.6;X.fillStyle=i%2?'#ffd24a':'#ff7a1a';X.beginPath();X.arc(w.x+(i-2.5)*8,w.y+18+((t*7+i*5)%14),6,0,7);X.fill();}break;
       case 'toxin':X.globalAlpha=0.6;X.strokeStyle='#caa01a';X.lineWidth=6;X.beginPath();for(let j=0;j<=16;j++){const xx=wx+(cx-wx)*j/16,yy=wy+(cy-wy)*j/16+Math.sin(t*0.4+j)*5;j?X.lineTo(xx,yy):X.moveTo(xx,yy);}X.stroke();
-        for(let i=0;i<10;i++){const a=i*0.9+t*0.03;X.globalAlpha=Math.min(0.5,0.44*k);X.fillStyle='#9bff5b';X.beginPath();X.arc(cx+Math.sin(a)*o.c.hurt[0],cy+Math.cos(a*1.3)*oh*0.4,18+12*k,0,7);X.fill();}break;
+        if(FX2){X.globalCompositeOperation='source-over';for(let i=0;i<7;i++){const a=i*0.9+t*0.03,ag=(t+i*5)%32;FX2D.draw(X,'TOXIC',(ag/4)|0,cx+Math.sin(a)*o.c.hurt[0],cy+Math.cos(a*1.3)*oh*0.4-ag*0.5,0.8+0.7*k,0,i&1,Math.min(0.9,k*1.3));}X.globalCompositeOperation='lighter';}
+        else for(let i=0;i<10;i++){const a=i*0.9+t*0.03;X.globalAlpha=Math.min(0.5,0.44*k);X.fillStyle='#9bff5b';X.beginPath();X.arc(cx+Math.sin(a)*o.c.hurt[0],cy+Math.cos(a*1.3)*oh*0.4,18+12*k,0,7);X.fill();}break;
       case 'cloak':for(let i=0;i<6;i++){const at=30+i*11;if(st<at||st>at+10)continue;const a=i*1.05+0.4,L=oh*0.7;beam(cx-Math.cos(a)*L,cy-Math.sin(a)*L,cx+Math.cos(a)*L,cy+Math.sin(a)*L,i%2?'#7fd0ff':'#fff',5,1-(st-at)/10);}break;   // six prong slashes, six angles
-      case 'water':{const lv=Math.min(1,st/40),g=X.createLinearGradient(0,GROUND-60*lv,0,GROUND);g.addColorStop(0,'rgba(46,155,216,0)');g.addColorStop(1,'rgba(46,155,216,.6)');X.globalAlpha=1;X.fillStyle=g;X.fillRect(-200,GROUND-60*lv,W+400,60*lv);
+      case 'water':if(FX2){const lv=Math.min(1,st/40),hh=60*lv;X.globalCompositeOperation='source-over';X.globalAlpha=0.85;   // hard water bands + a foam line, then the spout around them
+          X.fillStyle='#1660b0';X.fillRect(-200,GROUND-hh,W+400,hh);X.fillStyle='#3aa0e8';X.fillRect(-200,GROUND-hh,W+400,Math.min(hh,12));X.globalAlpha=1;X.strokeStyle='#dff4ff';X.lineWidth=4;X.beginPath();
+          for(let x=-200;x<=W+200;x+=20){const y=GROUND-hh+3*Math.sin(x*0.05+t*0.2);x>-200?X.lineTo(x,y):X.moveTo(x,y);}X.stroke();
+          FX2D.draw(X,'SPOUT:blue',FX2D.frame('SPOUT:blue',t),cx,GROUND+2,o.c.hurt[0]/24,0,false,0.92,oh*1.15/366*lv);X.globalCompositeOperation='lighter';break;}
+        {const lv=Math.min(1,st/40),g=X.createLinearGradient(0,GROUND-60*lv,0,GROUND);g.addColorStop(0,'rgba(46,155,216,0)');g.addColorStop(1,'rgba(46,155,216,.6)');X.globalAlpha=1;X.fillStyle=g;X.fillRect(-200,GROUND-60*lv,W+400,60*lv);
         for(let j=0;j<12;j++){X.globalAlpha=0.3;X.fillStyle='#7fd0ff';X.beginPath();X.ellipse(cx+Math.sin(t*0.3+j)*o.c.hurt[0]*0.6,o.y-j*oh/10,o.c.hurt[0]*(1.2-j*0.05),8,0,0,7);X.fill();}break;}
       case 'blades':for(let i=0;i<3;i++){const at=30+i*24;if(st<at||st>at+16)continue;const L=oh*0.35,a=(st-at)/16;beam(cx-L,cy-L,cx+L,cy+L,'#fff',4,1-a);beam(cx+L,cy-L,cx-L,cy+L,col,4,1-a);}break;
       case 'case':{const p=Math.min(1,st/44),bx=w.x+(o.x-w.x)*p;X.globalAlpha=1;X.globalCompositeOperation='source-over';X.fillStyle='#2a2f3a';X.fillRect(bx-14,GROUND-14,28,14);X.fillStyle=(t>>3)%2?'#9fe8ff':'#ff3b3b';X.fillRect(bx-3,GROUND-12,6,3);X.globalCompositeOperation='lighter';break;}
       case 'silk':for(let i=0;i<8;i++){const ex=i<4?F.XMIN:F.XMAX,ey=GROUND-40-i%4*70,q=Math.min(1,st/24);beam(cx,cy,cx+(ex-cx)*q,cy+(ey-cy)*q,'#e8f4ff',1.5,0.6);}
         for(let j=0;j<Math.min(14,(st-24)/4);j++){X.globalAlpha=0.7;X.strokeStyle='#fff';X.lineWidth=2;X.beginPath();X.ellipse(cx,o.y-oh*(0.1+j*0.065),o.c.hurt[0]*1.05,6,0.15*(j%2?1:-1),0,7);X.stroke();}break;
       case 'tide':{const up=st<70?Math.min(1,st/50):Math.max(0,1-(st-70)/26),hh=(oh+160)*up,xb=cx-o.face*o.c.hurt[0]*1.4;X.globalAlpha=0.75;X.fillStyle='#0e6a74';X.beginPath();X.moveTo(xb-90,GROUND);
-        for(let j=0;j<=12;j++)X.lineTo(xb-90+j*15,GROUND-hh+Math.sin(t*0.3+j)*8+(st>=70?j*6:0));X.lineTo(xb+90,GROUND);X.fill();break;}
+        for(let j=0;j<=12;j++)X.lineTo(xb-90+j*15,GROUND-hh+Math.sin(t*0.3+j)*8+(st>=70?j*6:0));X.lineTo(xb+90,GROUND);X.fill();
+        if(FX2&&hh>8){X.globalCompositeOperation='source-over';X.globalAlpha=1;X.strokeStyle='#d6fff4';X.lineWidth=5;X.beginPath();for(let j=0;j<=12;j++){const y=GROUND-hh+Math.sin(t*0.3+j)*8+(st>=70?j*6:0);j?X.lineTo(xb-90+j*15,y):X.moveTo(xb-90,y);}X.stroke();X.globalCompositeOperation='lighter';}break;}   // 1202: a foam crest on the wave
       case 'hammer':{const b=[30,54,78].find(b=>st>=b&&st<b+10);if(b!=null){const r=(st-b)*16;X.globalAlpha=0.7;X.strokeStyle='#e0a92e';X.lineWidth=3;X.beginPath();X.ellipse(cx,GROUND,r,r*0.2,0,0,7);X.stroke();}break;}
-      case 'orb':{const ox=w.x+w.face*w.c.hurt[0]*0.45,oy=w.y-F.heightOf(w)*0.71,gg=X.createRadialGradient(ox,oy,2,ox,oy,50);gg.addColorStop(0,'rgba(240,200,255,.95)');gg.addColorStop(1,'rgba(177,75,255,0)');X.globalAlpha=0.8;X.fillStyle=gg;X.beginPath();X.arc(ox,oy,50,0,7);X.fill();
+      case 'orb':{const ox=w.x+w.face*w.c.hurt[0]*0.45,oy=w.y-F.heightOf(w)*0.71+(FX2?obOrbDy(st):0);X.globalAlpha=0.8;if(FX2)X.drawImage(orbSprite(),ox-50,oy-50,100,100);else{const gg=X.createRadialGradient(ox,oy,2,ox,oy,50);gg.addColorStop(0,'rgba(240,200,255,.95)');gg.addColorStop(1,'rgba(177,75,255,0)');X.fillStyle=gg;X.beginPath();X.arc(ox,oy,50,0,7);X.fill();}
         if(st>=60){beam(ox,oy,cx,cy,'#d68bff',26,0.55+0.2*Math.sin(t*0.9));beam(ox,oy,cx,cy,'#fff',7,0.9);}break;}
     }}
   if(o.state==='obliterated'&&(frame&3)===0)spark(cx+(Math.random()-0.5)*o.c.hurt[0]*2,GROUND-10,'#5a6070',2,1.2,40);   // smoke over the wreck
@@ -949,7 +1485,7 @@ function drawOblitHUD(E){const O=E.oblit;if(!O)return;const w=E.f[O.side],o=E.f[
     if(o.state==='dazed'){const g=F.oblitGap(w,o),band=F.oblitBand(E,w,o),x=toX(g);X.fillStyle=band===ob.range?'#4ade80':'#fff';X.beginPath();X.moveTo(x,gy-2);X.lineTo(x-7,gy-12);X.lineTo(x+7,gy-12);X.fill();
       if(band==='FAR'&&g<F.OBLIT_BANDS.FAR[0])txt('WALL',x,gy-15,'#9fb0bd',10,true,'center');}
     X.fillStyle='#ff5a1a';X.fillRect(gx,gy+30,gw*Math.max(0,1-O.win/F.OB_WIN),3);}
-  if(O.result==='obliterated'||(O.ph==='seq'&&O.st>=F.OB_HIT)){const k=OBR.hit>=0?frame-OBR.hit:99,sc=1+Math.max(0,(10-k)*0.06),a=clamp(k/6,0,1);
+  if(O.result==='obliterated'||(O.ph==='seq'&&O.st>=(O.hit||F.OB_HIT))){const k=OBR.hit>=0?frame-OBR.hit:99,sc=1+Math.max(0,(10-k)*0.06),a=clamp(k/6,0,1);
     X.save();X.globalAlpha=a;X.translate(W/2,H/2-70);X.scale(sc,sc);txt('OBLITERATION',0,0,'#ff5a1a',62,true,'center');X.restore();X.globalAlpha=a;
     txt(ob.name,W/2,H/2-28,OBR.col||w.c.color,26,true,'center');if(k>30)txt('"'+ob.say+'"',W/2,H/2,'#cfd6e0',15,true,'center');X.globalAlpha=1;}}
 
@@ -975,7 +1511,8 @@ function drawFight(){const E=M.E;
   if(E.freeze>0){X.fillStyle='rgba(0,0,0,'+(0.5*Math.min(1,E.freeze/10))+')';X.fillRect(0,0,W,H);}
   const ob=E.oblit;if(ob&&(ob.ph==='seq'||ob.result==='obliterated')){X.fillStyle='rgba(0,0,0,'+(ob.ph==='seq'?Math.min(0.62,ob.st/30):0.5)+')';X.fillRect(0,0,W,H);}
   X.save();camApply(CAM,1);
-  drawZones(E);
+  drawZones(E);drawPound();drawCrew(E);drawCrewDrop(E);
+  if(FX2){drawUnder2(E);FX2D.drawAll(X,'under');}   // 1202 FX FIX: beam bands + the big ground / environment FX sit behind the fighters
   // the giant draws first (it's the backdrop of the duel); then whoever isn't attacking; a climber rides on top
   const order=E.f.slice().sort((a,b)=>(a.mountT>0?2:0)-(b.mountT>0?2:0)+(F.isGiant(b)?1:0)-(F.isGiant(a)?1:0)+((a.move?1:0)-(b.move?1:0))*0.5);for(const f of order)drawSuit(f,E);
   if(E.assists)for(const a of E.assists)drawSuit(a,E);
@@ -999,10 +1536,13 @@ function loop(now){requestAnimationFrame(loop);
 function tick(){frame++;pollPadMenus();
   if(GS==='boot'){if(++bootT>170){GS='title';if(window.CKBoot)CKBoot.release();}return;}
   if(GS==='title'&&ATTRACT_F>0&&++idleT>ATTRACT_F)startDemo();
-  if(GS==='fight'&&!paused)fightTick();
+  if(GS==='fight'&&!paused){fightTick();stTick();}
   if(GS==='vs'||GS==='results'||GS==='ending')endT++;
   tickFX();}
+let FXS_PG=0;
+if(FXSHEET)addEventListener('keydown',e=>{if(e.code==='ArrowRight')FXS_PG++;else if(e.code==='ArrowLeft')FXS_PG--;});
 function render(){X.imageSmoothingEnabled=true;
+  if(FXSHEET){FX2D.sheet(X,W,H,FXS_PG,frame,QS.get('fxset'));return;}   // &fxset=FIRE = one set, big   // 1202: ?fxsheet=1 = the contact sheet of every baked FX set
   switch(GS){case 'boot':drawBoot();break;case 'title':drawTitle();break;case 'menu':drawMenu();break;case 'select':drawSelect();break;
     case 'vs':drawVS();break;case 'fight':drawFight();break;case 'results':drawResults();break;case 'ending':drawEnding();break;
     case 'movelist':drawMovelist();break;case 'howto':drawHow();break;}}

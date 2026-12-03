@@ -2459,14 +2459,14 @@
    "turntable": 8,
    "walk": 4
   },
-  "source": "blender/great_ones.py --suit widow -> renders/mechs_hd/widow",
-  "look": "own model (52B, 1125): procedural hard-surface on the mechs.py joint rig, hd_kit materials + painterly (Kuwahara r2 @3x)",
+  "source": "blender/great_ones193.py --suit widow --body new --atlas -> renders/mechs_hd/widow",
+  "look": "own model (193 body, picked 1202): lofted plates over the 52B joint rig, hd_kit materials, lamps on lit parts + painterly (Kuwahara r2 @3x)",
   "foil_of": "angie"
  },
  "undertow": {
   "name": "UNDERTOW",
   "arch": "ZONER",
-  "canon": "GAME-ONLY Great One (Kyle's SinglerTech league), foil of NAMOR. \"Diver\" Koa: hunched and heavy where Namor is sleek and upright. Ballast-tank hump, rear intake turbines, a lure lamp, knuckle-dragging anchor hands.",
+  "canon": "GAME-ONLY Great One (Kyle's SinglerTech league), foil of FUNADAMA. \"Diver\" Koa: hunched and heavy where FUNADAMA is sleek and upright. Ballast-tank hump, rear intake turbines, a lure lamp, knuckle-dragging anchor hands.",
   "frames": {
    "jab": [
     0,
@@ -2569,8 +2569,8 @@
    "turntable": 8,
    "walk": 4
   },
-  "source": "blender/great_ones.py --suit undertow -> renders/mechs_hd/undertow",
-  "look": "own model (52B, 1125): procedural hard-surface on the mechs.py joint rig, hd_kit materials + painterly (Kuwahara r2 @3x)",
+  "source": "blender/great_ones193.py --suit undertow --body new --atlas -> renders/mechs_hd/undertow",
+  "look": "own model (193 body, picked 1202): lofted plates over the 52B joint rig, hd_kit materials, lamps on lit parts + painterly (Kuwahara r2 @3x)",
   "foil_of": "namor"
  },
  "anvil": {

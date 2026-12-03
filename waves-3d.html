@@ -78,7 +78,7 @@ const PILOTS=[
   {id:'phaser',suit:'THE SHOWSTOPPER',pilot:'PHASER',col:['#15171c','#ffcf33','#ff2b6b'],meter:'wave',build:'jank',
    arch:'WILDCARD',spec:'DROP THE NEEDLE',blurb:'Fugitive ringmaster in a cobbled moon-scrap rig. Every special spins a random record.'},
   // ---- UNLOCKS ----
-  {id:'kyle',suit:'DEAD LETTER',pilot:'KYLE SINGLER',col:['#0a0c12','#9fe8ff','#000000'],meter:'wave',build:'ninja',lock:'normal',
+  {id:'kyle',suit:'DEAD LETTER',pilot:'THE LEAGUE',col:['#0a0c12','#9fe8ff','#000000'],meter:'wave',build:'ninja',lock:'normal',
    arch:'ASSASSIN',spec:'WAVE PULSE',blurb:'The briefcase that killed the room. (Beat the game on NORMAL to pilot Kyle.)'},
   {id:'morningstar',suit:'MORNING STAR',pilot:'KYLE SINGLER',col:['#2b2f3a','#b14bff','#0a0a12'],meter:'wave',build:'gravity',lock:'hardest',
    arch:'RAILGUN',spec:'RAIL COLLAPSE',blurb:'Gravity/rail, unaffected by atmosphere. (Beat the game on HARDEST.)'},
@@ -101,7 +101,6 @@ const FOES={
   widow :{name:'WHITE WIDOW',hp:90,col:['#cdd2c0','#9bff5b','#1a1f12'],build:'slim',sp:1.9,dmg:11,reach:52,faction:'great'},
   undertow:{name:'UNDERTOW',hp:96,col:['#0e3a44','#3affe0','#04181c'],build:'aqua',sp:1.6,dmg:12,reach:58,faction:'great',ranged:true},
   MORNING:{name:'KYLE — MORNING STAR',hp:380,col:['#2b2f3a','#b14bff','#0a0a12'],build:'gravity',sp:1.0,dmg:16,reach:84,faction:'great',ranged:true,boss:true},
-  HYBRID :{name:'THE HYBRID COMMANDER',hp:520,col:['#1f2a18','#b14bff','#0a0c06'],build:'gravity',sp:0.9,dmg:18,reach:90,faction:'beast',boss:true},
 };
 
 /* ============================ CAMPAIGN (solar-system theaters) ============================ */
@@ -119,7 +118,7 @@ const THEATERS=[
   {id:'phobos',name:'PHOBOS — THE MASTER WAKES',sub:'The bio-beasts. Hold your breath; do not be seen.',
    sky:['#0a0610','#1a0a1c'],accent:'#ff5bc8',mode:'horror',fog:0.8,waves:[['beast','screech','beast'],['beast','beast','screech','screech']]},
   {id:'ishtar',name:'ISHTAR — THE HIVE’S LIE',sub:'The ships he invited were never friends. The hive is slavery.',
-   sky:['#3a2e08','#6a5410'],accent:'#ffd24a',mode:'venus',fog:0.6,waves:[['beast','tank'],['deadletter','widow','undertow'],['HYBRID']]},
+   sky:['#3a2e08','#6a5410'],accent:'#ffd24a',mode:'venus',fog:0.6,waves:[['beast','tank'],['deadletter','widow','undertow'],['MORNING']]},
 ];
 
 /* ============================ CONSTANT-WAR BACKGROUND ============================ */
@@ -266,13 +265,8 @@ const BOSS_MOVES={
     {name:'GRAV SLAM',    cue:'GRAVITY RISING', tele:34, kind:'aoe',   range:165, dmg:20, knock:30, dur:34, mark:1},
     {name:'GRAVITY WELL', cue:'WELL OPENING',   tele:30, kind:'pull',  range:280, dmg:10, knock:24, dur:30, mark:1},
   ],
-  HYBRID:[ // THE HYBRID COMMANDER (bio-beast) — up-close bruiser with spores
-    {name:'TAIL SWEEP',   cue:'IT REARS BACK',      tele:24, kind:'aoe',   range:150, dmg:18, knock:28, dur:30, mark:1},
-    {name:'SPORE SPIT',   cue:'GLANDS SWELLING',    tele:30, kind:'proj',  proj:{n:4,spread:20,speed:9,dmg:10,dot:200}, dur:30},
-    {name:'GORE CHARGE',  cue:'IT LOWERS ITS HORNS',tele:30, kind:'charge',range:130, dmg:22, knock:34, dur:28},
-  ],
 };
-function bossKey(name){return (name||'').indexOf('KYLE')>=0?'MORNING':(name||'').indexOf('HYBRID')>=0?'HYBRID':null;}
+function bossKey(name){return (name||'').indexOf('KYLE')>=0?'MORNING':null;}
 class Actor{
   constructor(cfg,x,team){this.cfg=cfg;this.id=cfg.id||'foe';this.team=team;
     this.x=x;this.y=GROUND;this.vx=0;this.vy=0;this.face=team==='hero'?1:-1;
@@ -468,7 +462,7 @@ function tickShots(actors){for(const s of shots){s.x+=s.vx;s.life--;
     if(Math.abs(o.x-s.x)<28){
       if(s.hits){if(s.hits.has(o))continue;s.hits.add(o);}        // pierce: hit each target once
       o.takeHit({dmg:s.dmg,knock:s.knock||6},{face:Math.sign(s.vx)||1,team:s.team,cfg:{col:[s.c,s.c,s.c]}});
-      if(s.dot)o.poisonT=s.dot;                                    // HYBRID spores poison on hit
+      if(s.dot)o.poisonT=s.dot;                                    // projectile poison on hit (any boss move with dot)
       if(!s.pierce){s.life=0;break;}}}}
   for(let i=shots.length-1;i>=0;i--)if(shots[i].life<=0||shots[i].x<-20||shots[i].x>W+20)shots.splice(i,1);}
 function drawShots(){for(const s of shots){X.fillStyle=s.c;X.fillRect(s.x-4,s.y-2,8,4);
@@ -501,7 +495,11 @@ const hud={flash:0};
 const DIFFS=[{n:'NORMAL',hp:1,dmg:1},{n:'HARD',hp:1.45,dmg:1.3},{n:'HARDEST',hp:1.9,dmg:1.7}];
 let diffIdx=0,gameMode='campaign',seekWave=0;
 let unlocks=(()=>{try{return JSON.parse(localStorage.getItem('faf_unlocks'))||{};}catch(e){return {};}})();
-function saveUnlocks(){try{localStorage.setItem('faf_unlocks',JSON.stringify(unlocks));}catch(e){}}
+// 1202 THE BLACKSITE (?blacksite, carried from the duel's SQUAD WAVES door): every pilot open incl. the JAILBREAK suits
+// (PALE HORSE, OLD GLORY) and the HARDEST unlock, this session only; nothing is written. Menus only.
+const BLACKSITE=QS.has('blacksite')||/\bfaf-blacksite\b/.test((typeof window!=='undefined'&&window.name)||'');
+if(BLACKSITE)unlocks={normal:true,jail:true,hardest:true};
+function saveUnlocks(){if(BLACKSITE)return;try{localStorage.setItem('faf_unlocks',JSON.stringify(unlocks));}catch(e){}}
 function locked(p){return p.lock==='normal'?!unlocks.normal:p.lock==='hardest'?!unlocks.hardest:p.lock==='jailbreak'?!unlocks.jail:false;}
 
 function menuKey(code){
@@ -533,7 +531,7 @@ function menuKey(code){
     else if(code==='Escape'||code==='KeyP')GS='play';
     else if(code==='Enter'||code==='Space'){const it=PAUSE[pauseI];
       if(it==='RESUME')GS='play';else if(it==='HOW TO PLAY')pauseHow=true;
-      else if(it==='BACK TO PILOT SELECT')GS='select';else if(it==='QUIT TO TITLE')GS='title';else if(it==='QUIT TO ARCADE')location.href="../COLEMAN'S KEEP.html";else if(it==='BACK TO THE DUEL')location.href='index.html'+(QS.get('from')?'?from='+QS.get('from'):'');}
+      else if(it==='BACK TO PILOT SELECT')GS='select';else if(it==='QUIT TO TITLE')GS='title';else if(it==='QUIT TO ARCADE')location.href="../COLEMAN'S KEEP.html";else if(it==='BACK TO THE DUEL')location.href='index.html'+(QS.get('from')||BLACKSITE?'?'+[QS.get('from')?'from='+QS.get('from'):'',BLACKSITE?'blacksite':''].filter(Boolean).join('&'):'');}
     return;}
 }
 const PAUSE=['RESUME','HOW TO PLAY','BACK TO PILOT SELECT','QUIT TO TITLE','BACK TO THE DUEL'].concat(QS.get('from')==='keep'?['QUIT TO ARCADE']:[]);let pauseI=0,pauseHow=false;   // Q259: ?from=keep adds QUIT TO ARCADE
@@ -574,7 +572,7 @@ function nextSeekWave(){seekWave++;
   const pool=['cultist','zealot','beast','screech','tank','widow','undertow','deadletter','anvil'];
   const variety=Math.min(pool.length,2+seekWave),n=2+Math.floor(seekWave*1.4);
   spawnQ=[];for(let i=0;i<n;i++)spawnQ.push(pool[Math.floor(rnd()*variety)]);
-  if(seekWave%5===0)spawnQ.push(rnd()<0.5?'MORNING':'HYBRID');
+  if(seekWave%5===0)spawnQ.push('MORNING');
   spawnT=20;}
 function startTheater(i){stage=THEATERS[i];seedWar(stage);fog=stage.fog||0.2;
   waveIdx=0;foes=[];shots.length=0;fx.length=0;
@@ -754,6 +752,7 @@ function drawTitle(t){drawWar(t,THEATERS[0]);tickWar(THEATERS[0]);
   X.fillStyle='#9fb0bd';X.font='12px "Courier New"';
   X.fillText('See it with your own two eyes. The hive says obey.',W/2,266);
   if(blink<38){X.fillStyle='#fff';X.font='bold 18px "Courier New"';X.fillText('[ENTER] TO DEPLOY',W/2,350);}
+  if(BLACKSITE){X.fillStyle='rgba(6,3,4,.86)';X.fillRect(W/2-120,286,240,38);X.strokeStyle='#ff7a3a';X.lineWidth=2;X.strokeRect(W/2-116,290,232,30);X.fillStyle='#ff7a3a';X.font='bold 26px "Courier New"';X.fillText('BLACKSITE',W/2,314);}   // 1202
   X.fillStyle='#48505e';X.font='12px "Courier New"';X.fillText('ANDERS & PARTNERS LLC · A CASTLE KILLSCREEN TITLE',W/2,H-30);
   X.textAlign='left';}
 function drawCrawler(cx,cy,a){if(typeof Mech3D!=='undefined'&&Mech3D.crawler&&Mech3D.crawler(X,cx,cy,a))return;X.save();X.globalAlpha=a;X.translate(cx,cy);
